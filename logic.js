@@ -1,16 +1,18 @@
-// Pure logic, shared with offline tests.
-export function validGtin(s){return /^\d{14}$/.test(s||"")&&[...s].reverse().reduce((n,c,i)=>n+Number(c)*(i%2===1?3:1),0)%10===0}
-export function lookup(gtin,catalog){
- if(!validGtin(gtin)||!gtin.startsWith("0880"))return {name:"약품명 확인 필요",certainty:"코드 미지원"};
- const exact=gtin.slice(4,13),base=gtin.slice(4,12)+"0";const a=catalog[exact],b=catalog[base];
- if(a&&b&&exact!==base&&(a[0]!==b[0]||a[1]!==b[1]))return {name:"약품명 확인 필요",certainty:"복수 후보",codes:exact+" / "+base};
- const found=a||b;return found?{name:found[0],maker:found[1],certainty:"코드 추정 매칭",code:a?exact:base}:{name:"미등록 약품",certainty:"코드 미매칭",code:base};
-}
-export function dateKey(now=new Date()){return new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now).filter(p=>p.type!=="literal").reduce((a,p)=>({...a,[p.type]:p.value}),{})}
+export const VERSION="2026-11-30";
+export const dayOf=(now=new Date())=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 export function remaining(expiry,now=new Date()){
- if(!/^\d{4}-\d{2}-\d{2}$/.test(expiry||""))return null;
- const ts=Date.parse(expiry+"T00:00:00Z");if(!Number.isFinite(ts)||new Date(ts).toISOString().slice(0,10)!==expiry)return null;
- const k=dateKey(now);return Math.round((ts-Date.parse(k.year+"-"+k.month+"-"+k.day+"T00:00:00Z"))/86400000);
+ if(!/^\d{4}-\d\d-\d\d$/.test(expiry||""))return null;
+ const d=Date.parse(expiry+"T00:00:00Z");if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==expiry)return null;
+ const p=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now);
+ const date=Object.fromEntries(p.map(x=>[x.type,x.value]));return Math.round((d-Date.UTC(+date.year,+date.month-1,+date.day))/86400000);
 }
-export function verdict(days,threshold=90){return days===null?"UNKNOWN":days<0?"EXPIRED":days<=threshold?"SOON":"OK"}
-export const labels={OK:"정상",SOON:"임박",EXPIRED:"기한 경과",UNKNOWN:"확인 필요"};
+export function verdict(d,t=90){return d===null?"UNKNOWN":d<0?"EXPIRED":d<=t?"SOON":"OK"}
+export const labels={EXPIRED:"사용기한 경과",SOON:"사용기한 임박",OK:"정상",UNKNOWN:"사용기한 확인 필요"};
+export const outcomeLabels={IN:"입고",OUT:"출고",RETURN:"반품",PENDING:"반품 대기",CANCELLED:"반품 취소",BLOCKED:"출고 차단",UNDO:"처리 취소"};
+export function kd(gtin){return /^0\d{13}$/.test(gtin||"")?gtin.slice(1):null}
+export function shard(code){return String(Number(code.slice(-6))%64).padStart(3,"0")}
+export function product(code,a){return {code,name:a[0],maker:a[1],spec:a[2],qty:a[3],form:a[4],pack:a[5],representative:a[6],insurance:a[7],cancelled:a[8],version:VERSION}}
+export const packLabel=p=>!p?.qty||p.qty==="0"?"규격 미확인":p.qty+({정:"T",캡슐:"C"}[p.form]||" "+(p.form||"개"))+(p.pack?" · "+p.pack:"");
+export function groupStock(units){const m=new Map();for(const u of units){if(u.state!=="STOCK")continue;const k=u.gtin;if(!m.has(k))m.set(k,{gtin:k,units:[],expiry:u.expiry});const g=m.get(k);g.units.push(u);if(u.expiry&&(!g.expiry||u.expiry<g.expiry))g.expiry=u.expiry}return [...m.values()].sort((a,b)=>(a.expiry||"9999").localeCompare(b.expiry||"9999"))}
+export function canUndo(event,unit){return !!unit&&!unit.reservation&&!event.undone&&unit.lastEvent===event.id&&({IN:"STOCK",OUT:"USED",RETURN:"RETURNED"}[event.outcome]===unit.state)}
+export function canReturn(event,unit){return !!unit&&unit.state==="STOCK"&&unit.reservation===event.id&&event.outcome==="PENDING"}
