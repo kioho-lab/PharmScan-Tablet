@@ -1,5 +1,19 @@
 export const VERSION="2026-11-30";
-export const dayOf=(now=new Date())=>new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+export const dayOf=(now=new Date())=>{
+ const parts=Object.fromEntries(new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(now).map(x=>[x.type,x.value]));
+ return parts.year+"-"+parts.month+"-"+parts.day;
+};
+// A selected calendar day in Korea corresponds to exactly [00:00 KST, next 00:00 KST).
+export function dayBounds(day){
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day||""))return null;
+ const t=Date.parse(day+"T00:00:00+09:00");
+ if(!Number.isFinite(t)||dayOf(new Date(t))!==day)return null;
+ return {start:new Date(t),end:new Date(t+86400000)};
+}
+export function shiftDay(day,n){
+ const b=dayBounds(day);
+ return b?dayOf(new Date(b.start.getTime()+n*86400000)):null;
+}
 export function remaining(expiry,now=new Date()){
  if(!/^\d{4}-\d\d-\d\d$/.test(expiry||""))return null;
  const d=Date.parse(expiry+"T00:00:00Z");if(!Number.isFinite(d)||new Date(d).toISOString().slice(0,10)!==expiry)return null;

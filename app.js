@@ -1,17 +1,46 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,limit,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn} from "./logic.js?v=6.1";
+import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.2";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
 const btn=(s,fn,cls)=>{const b=E("button",cls,s);b.onclick=fn;return b};
 const ref=(c,id)=>doc(db,c,id), info=s=>{$("notice").textContent=s;$("notice").hidden=!s};
 let events=[],units=[],returns=[],warnings=[],catalog=new Map(),legacy=new Map(),shards=new Map(),lookups=new Map(),retryAfter=new Map(),missing=new Set(),suppliers=[],warningDays=90,period=90,filter="all",tab="live",subs=[],connected=new Set(),session=0,modalType="",soundCtx=null,soundOn=false,warningId="",wakeLock=null,modalBusy=false;
+let historyDay=dayOf(),followToday=true,historyReady=false,historyLoading=true,historyError="",historyUnsub=null,historyGeneration=0;
 const defaults=["동원약품","지오영","정원약품","부광메디카","지오팜","기존 재고"].map((name,i)=>({id:"supplier"+i,name,active:true}));
 const asTime=t=>t?.toDate?new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"}).format(t.toDate()):"—";
 const clock=()=>{$("clock").textContent=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"}).format(new Date())};
-clock();setInterval(()=>{clock();if(auth.currentUser)render()},30000);
+clock();updateDateControls();setInterval(()=>{clock();if(auth.currentUser){refreshDay();render()}},30000);
+function updateDateControls(){
+ const today=dayOf();
+ $("historyDate").max=today;
+ if($("historyDate").value!==historyDay)$("historyDate").value=historyDay;
+ $("nextDay").disabled=historyDay>=today;
+ $("todayDay").classList.toggle("is-today",historyDay===today);
+ $("todayDay").setAttribute("aria-pressed",String(historyDay===today));
+}
+function refreshDay(){
+ const today=dayOf();
+ if(followToday&&historyDay!==today)chooseDay(today);
+ else updateDateControls();
+}
+function chooseDay(day){
+ const today=dayOf();
+ if(!dayBounds(day)||day>today){updateDateControls();return}
+ followToday=day===today;
+ if(day!==historyDay||historyError){
+  historyDay=day;updateDateControls();
+  if(historyReady)listenHistory();
+  else render();
+ }else updateDateControls();
+}
+$("historyDate").onchange=()=>chooseDay($("historyDate").value);
+$("prevDay").onclick=()=>chooseDay(shiftDay(historyDay,-1));
+$("nextDay").onclick=()=>chooseDay(shiftDay(historyDay,1));
+$("todayDay").onclick=()=>chooseDay(dayOf());
+document.addEventListener("visibilitychange",()=>{if(auth.currentUser&&document.visibilityState==="visible")refreshDay()});
 function play(){if(!soundOn||!soundCtx)return;try{[0,.22,.44].forEach(t=>{const o=soundCtx.createOscillator(),g=soundCtx.createGain();o.frequency.value=740;o.connect(g);g.connect(soundCtx.destination);g.gain.value=.15;o.start(soundCtx.currentTime+t);o.stop(soundCtx.currentTime+t+.16)})}catch{}}
 $("sound").onclick=async()=>{try{soundCtx||=new AudioContext();await soundCtx.resume();soundOn=!soundOn;$("sound").textContent=soundOn?"경고음 끄기":"경고음 켜기";if(soundOn)play()}catch{info("경고음 사용 불가")}};
 setInterval(()=>{if(warningId&&warnings.find(w=>w.id===warningId)?.status==="EXPIRED")play()},3500);
@@ -34,9 +63,10 @@ function nameCell(gtin){const p=itemOf(gtin),v=E("div");v.append(E("div","medici
 function td(tr,content){const e=E("td");e.append(content instanceof Node?content:document.createTextNode(String(content??"—")));tr.append(e)}
 function rowClass(o){return ({IN:"in",OUT:"out",RETURN:"return",BLOCKED:"blocked",UNDO:"undo"})[o]||""}
 function renderLive(){const rows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","CANCELLED"].includes(x.outcome));const hero=$("hero"),latest=rows[0];hero.replaceChildren();hero.className="hero "+rowClass(latest?.outcome);
- if(latest){let p=itemOf(latest.gtin);hero.append(E("span","tag",outcomeLabels[latest.outcome]||latest.outcome),E("strong","",p.name),E("span","sub",packLabel(p)),E("span","space"),E("span","",latest.expiry),E("span","sub",latest.supplier||""));}else hero.append("스캔 대기 중");
+ if(latest){let p=itemOf(latest.gtin);hero.append(E("span","tag",outcomeLabels[latest.outcome]||latest.outcome),E("strong","",p.name),E("span","sub",packLabel(p)),E("span","space"),E("span","",latest.expiry),E("span","sub",latest.supplier||""));}else hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음");
  $("history").replaceChildren(...rows.map(e=>{const tr=E("tr",rowClass(e.outcome));td(tr,(outcomeLabels[e.outcome]||e.outcome)+(e.undone?" · 취소됨":""));td(tr,nameCell(e.gtin));td(tr,e.expiry);td(tr,e.supplier||"—");td(tr,asTime(e.updatedAt));const b=E("div");if(["IN","OUT","RETURN"].includes(e.outcome)&&!e.undone)b.append(btn("취소",()=>askUndo(e)));td(tr,b);return tr}));
- $("liveInfo").textContent="최근 "+rows.length+"건";
+ if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=6;tr.append(cell);$("history").append(tr)}
+ $("liveInfo").textContent=historyLoading?"조회 중":historyError?"조회 실패":(historyDay===dayOf()?"오늘 ":"선택일 ")+rows.length+"건";
 }
 function renderStock(){const ds=units.map(u=>({...u,days:remaining(u.expiry)}));$("totalStock").textContent=ds.length+"통";$("soonStock").textContent=ds.filter(u=>u.days!==null&&u.days>=0&&u.days<=period).length+"통";$("expiredStock").textContent=ds.filter(u=>u.days!==null&&u.days<0).length+"통";
  const q=$("stockSearch").value.trim().toLowerCase();const chosen=ds.filter(u=>filter==="all"||filter==="soon"&&u.days!==null&&u.days>=0&&u.days<=period||filter==="expired"&&u.days!==null&&u.days<0).filter(u=>[u.gtin,kd(u.gtin),itemOf(u.gtin).name].join(" ").toLowerCase().includes(q));
@@ -74,13 +104,30 @@ async function changeSupplier(action,i){let name="";if(action==="add")name=$("su
 $("addSupplier").onclick=()=>changeSupplier("add");$("saveWarning").onclick=async()=>{const d=Number($("warningDays").value);if(!Number.isInteger(d)||d<0||d>730)return info("0~730일을 입력하세요.");try{await setDoc(ref("ps6Settings","main"),{warningDays:d},{merge:true});info("경고 기준 저장 완료 · 스마트폰은 다음 작업에서 갱신")}catch(e){info("저장 실패: "+e.code)}};
 function listen(q,key,fn){const token=session;subs.push(onSnapshot(q,{includeMetadataChanges:true},s=>{if(token!==session)return;if(!s.metadata.fromCache)connected.add(key);else connected.delete(key);status();fn(s);render()},e=>{connected.delete(key);status();info("실시간 조회 실패: "+key+" "+e.code)}))}
 const unpack=s=>s.docs.map(d=>({id:d.id,...d.data()}));
+function listenHistory(){
+ const token=session,generation=++historyGeneration;
+ if(historyUnsub)historyUnsub();
+ historyUnsub=null;events=[];historyError="";historyLoading=true;
+ connected.delete("events");status();render();
+ const {start,end}=dayBounds(historyDay);
+ // Indexed range query on updatedAt; no recent-100 global cap or extra server read of other days.
+ const q=query(collection(db,"ps6Events"),where("updatedAt",">=",start),where("updatedAt","<",end),orderBy("updatedAt","desc"));
+ historyUnsub=onSnapshot(q,{includeMetadataChanges:true},s=>{
+  if(token!==session||generation!==historyGeneration)return;
+  if(!s.metadata.fromCache){connected.add("events");historyLoading=false;}else connected.delete("events");
+  events=unpack(s);status();render();
+ },e=>{
+  if(token!==session||generation!==historyGeneration)return;
+  connected.delete("events");historyLoading=false;historyError=e.code||e.message||"조회 오류";status();render();
+ });
+}
 async function init(){const token=session;try{const s=await getDocFromServer(ref("ps6Settings","main"));if(!s.exists())await setDoc(ref("ps6Settings","main"),{warningDays:90,suppliers:defaults},{merge:true});const c=await getDocsFromServer(collection(db,"ps6Catalog"));if(token!==session)return;c.forEach(d=>catalog.set(d.id,d.data()));try{const old=await getDocsFromServer(collection(db,"catalogChunks"));old.forEach(d=>{for(const p of d.data().items||[])legacy.set(p.code,p)})}catch{}if(token!==session)return;
- listen(query(collection(db,"ps6Events"),orderBy("updatedAt","desc"),limit(100)),"events",s=>{events=unpack(s)});
+ historyReady=true;listenHistory();
  listen(query(collection(db,"ps6Units"),where("state","==","STOCK")),"stock",s=>{units=unpack(s)});
  listen(query(collection(db,"ps6Events"),where("outcome","in",["PENDING","PENDING_UNKNOWN"])),"returns",s=>{const before=returns.length;returns=unpack(s).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0));if(!before&&returns.length&&!s.metadata.fromCache)switchTab("returns")});
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  }catch(e){info("초기 연결 실패: "+e.message)}}
-$("diag").onclick=async()=>{const t="Pharm Scan V0.6.1\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 최근 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Scan V0.6.2\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="로그인 중";try{await signInWithEmailAndPassword(auth,$("email").value.trim(),$("pw").value);$("pw").value=""}catch(e){$("loginError").textContent="로그인 실패: "+e.code}};$("logout").onclick=()=>signOut(auth);
-await setPersistence(auth,inMemoryPersistence);onAuthStateChanged(auth,async u=>{session++;subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();warningId="";modalType="";$("modal").hidden=true;info("");if(u&&u.uid!==UID){await signOut(auth);$("loginError").textContent="허가되지 않은 계정";return}$("login").hidden=!!u;$("app").hidden=!u;$("logout").hidden=!u;$("sound").hidden=!u;if(u){switchTab("live");wake();init()}else{$("conn").textContent="로그인 필요";wakeLock?.release().catch(()=>{})}});
+await setPersistence(auth,inMemoryPersistence);onAuthStateChanged(auth,async u=>{session++;historyGeneration++;if(historyUnsub)historyUnsub();historyUnsub=null;historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();warningId="";modalType="";$("modal").hidden=true;info("");if(u&&u.uid!==UID){await signOut(auth);$("loginError").textContent="허가되지 않은 계정";return}$("login").hidden=!!u;$("app").hidden=!u;$("logout").hidden=!u;$("sound").hidden=!u;if(u){switchTab("live");wake();init()}else{$("conn").textContent="로그인 필요";wakeLock?.release().catch(()=>{})}});
