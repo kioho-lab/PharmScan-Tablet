@@ -13,3 +13,34 @@ td .medicine + .sub,.hero > .sub:nth-child(3){font-size:1rem;font-weight:750;col
 #liveInfo{white-space:nowrap;color:#536b5e;font-size:.9rem}
 .history-empty{text-align:center;color:#718276;padding:2rem}
 @media(max-width:700px){.historyhead{gap:6px}.historyhead h2{flex-basis:100%}.date-tools input{min-width:8.2rem}}
+
+/* Compact app chrome; use the recovered height for the latest scanned item rather than shrinking the history table. */
+body{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header{height:auto;min-height:44px;flex:0 0 auto;padding:4px 1.5%;gap:8px}
+header strong{font-size:1.23rem;white-space:nowrap}
+header button{padding:.42rem .65rem}
+header .tag{font-size:.76rem;padding:.25rem .5rem;white-space:nowrap}
+main{height:auto;flex:1;min-height:0;padding:7px 1.5%}
+#notice{flex:0 0 auto;padding:4px 1.5%;font-size:.88rem}
+nav{margin-bottom:7px;gap:6px;flex-wrap:wrap;flex-shrink:0}
+nav button{padding:.43rem .78rem;min-height:36px}
+.panel{gap:7px}
+.historyhead{min-height:36px;flex:0 0 auto;gap:8px}
+.historyhead button,.date-tools input{padding:.38rem .65rem;min-height:35px}
+.hero{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:clamp(10px,1.4vw,22px);padding:10px 14px;min-height:101px;flex:0 0 auto;border-radius:10px}
+.hero-kind{border-radius:8px;background:#ffffff9c;font-size:1.18rem;font-weight:800;line-height:1.2;padding:.55rem .65rem;text-align:center;white-space:nowrap}
+.hero-ident{min-width:0;display:grid;gap:4px}
+.hero .hero-name{font-size:clamp(1.45rem,2.5vw,2.25rem);font-weight:800;line-height:1.12;overflow-wrap:anywhere;word-break:keep-all}
+.hero-pack{font-size:clamp(1.15rem,1.9vw,1.55rem);font-weight:800;color:#27483b}
+.hero-details{display:flex;align-items:center;gap:clamp(10px,1.65vw,25px);padding-left:12px;border-left:1px solid #273c2f30}
+.hero-expiry,.hero-supplier{display:grid;gap:3px}
+.hero-label{font-size:.76rem;color:#3c5549;font-weight:700}
+.hero .hero-date,.hero .hero-vendor{font-size:clamp(1.1rem,1.8vw,1.55rem);font-weight:800;white-space:nowrap}
+.hero-empty{min-height:46px;display:flex;padding:8px 14px;color:#596e61;font-weight:650}
+.pwa-install{padding:8px 0;border-bottom:1px solid #dce4df}
+#installState{color:#596e61;font-size:.88rem}
+@media(max-width:900px){.hero-details{flex-direction:column;align-items:flex-start;gap:6px}.hero-expiry,.hero-supplier{gap:1px}.hero .hero-name{font-size:clamp(1.3rem,2.7vw,1.85rem)}}
+@media(max-width:700px){header{min-height:42px;flex-wrap:wrap}nav button{min-height:32px}.hero{gap:7px;grid-template-columns:auto minmax(0,1fr);padding:8px 10px}.hero-details{grid-column:2;flex-direction:row;border:0;padding-left:0;gap:12px;flex-wrap:wrap}.hero .hero-name{font-size:1.55rem}.hero-kind{font-size:1rem}.hero-empty{min-height:40px}.historyhead h2{flex-basis:auto}}
+/* Read the latest item at a glance from a little farther away. */
+@media(min-width:701px){.hero .hero-name{font-size:clamp(1.55rem,3.1vw,2.55rem)}.hero-pack{font-size:clamp(1.2rem,2.1vw,1.7rem)}.hero .hero-date,.hero .hero-vendor{font-size:clamp(1.25rem,2.1vw,1.7rem)}}
+.hero .hero-vendor{white-space:normal;overflow-wrap:anywhere;max-width:12rem}

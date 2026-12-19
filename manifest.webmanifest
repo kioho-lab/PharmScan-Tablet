@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "Pharm Scan · 약국 재고 관리",
+  "short_name": "Pharm Scan",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f4f2",
+  "theme_color": "#146d56",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

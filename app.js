@@ -1,7 +1,7 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.2";
+import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.3";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
@@ -62,8 +62,15 @@ function lookup(gtin){const code=kd(gtin);if(!code||catalog.has(code)||missing.h
 function nameCell(gtin){const p=itemOf(gtin),v=E("div");v.append(E("div","medicine",p.name),E("div","sub",packLabel(p)+(p.cancelled?" · 취소품목":"")));return v}
 function td(tr,content){const e=E("td");e.append(content instanceof Node?content:document.createTextNode(String(content??"—")));tr.append(e)}
 function rowClass(o){return ({IN:"in",OUT:"out",RETURN:"return",BLOCKED:"blocked",UNDO:"undo"})[o]||""}
-function renderLive(){const rows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","CANCELLED"].includes(x.outcome));const hero=$("hero"),latest=rows[0];hero.replaceChildren();hero.className="hero "+rowClass(latest?.outcome);
- if(latest){let p=itemOf(latest.gtin);hero.append(E("span","tag",outcomeLabels[latest.outcome]||latest.outcome),E("strong","",p.name),E("span","sub",packLabel(p)),E("span","space"),E("span","",latest.expiry),E("span","sub",latest.supplier||""));}else hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음");
+function renderLive(){const rows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","CANCELLED"].includes(x.outcome));const hero=$("hero"),latest=rows[0];hero.replaceChildren();hero.className="hero "+(latest?rowClass(latest.outcome):"hero-empty");
+ if(latest){const p=itemOf(latest.gtin),ident=E("div","hero-ident"),details=E("div","hero-details"),expiry=E("div","hero-expiry"),supplier=E("div","hero-supplier");
+ ident.append(E("strong","hero-name",p.name),E("div","hero-pack",packLabel(p)));
+ expiry.append(E("span","hero-label","사용기한"),E("strong","hero-date",latest.expiry||"미확인"));
+ supplier.append(E("span","hero-label","입고처"),E("strong","hero-vendor",latest.supplier||"미확인"));
+ details.append(expiry,supplier);
+ hero.append(E("span","hero-kind", (outcomeLabels[latest.outcome]||latest.outcome)+(latest.undone?" · 취소됨":"")),ident,details);
+ if(historyDay!==dayOf())hero.classList.add("historic");
+ }else hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음");
  $("history").replaceChildren(...rows.map(e=>{const tr=E("tr",rowClass(e.outcome));td(tr,(outcomeLabels[e.outcome]||e.outcome)+(e.undone?" · 취소됨":""));td(tr,nameCell(e.gtin));td(tr,e.expiry);td(tr,e.supplier||"—");td(tr,asTime(e.updatedAt));const b=E("div");if(["IN","OUT","RETURN"].includes(e.outcome)&&!e.undone)b.append(btn("취소",()=>askUndo(e)));td(tr,b);return tr}));
  if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=6;tr.append(cell);$("history").append(tr)}
  $("liveInfo").textContent=historyLoading?"조회 중":historyError?"조회 실패":(historyDay===dayOf()?"오늘 ":"선택일 ")+rows.length+"건";
@@ -128,6 +135,6 @@ async function init(){const token=session;try{const s=await getDocFromServer(ref
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  }catch(e){info("초기 연결 실패: "+e.message)}}
-$("diag").onclick=async()=>{const t="Pharm Scan V0.6.2\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Scan V0.6.3\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 $("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="로그인 중";try{await signInWithEmailAndPassword(auth,$("email").value.trim(),$("pw").value);$("pw").value=""}catch(e){$("loginError").textContent="로그인 실패: "+e.code}};$("logout").onclick=()=>signOut(auth);
 await setPersistence(auth,inMemoryPersistence);onAuthStateChanged(auth,async u=>{session++;historyGeneration++;if(historyUnsub)historyUnsub();historyUnsub=null;historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();warningId="";modalType="";$("modal").hidden=true;info("");if(u&&u.uid!==UID){await signOut(auth);$("loginError").textContent="허가되지 않은 계정";return}$("login").hidden=!!u;$("app").hidden=!u;$("logout").hidden=!u;$("sound").hidden=!u;if(u){switchTab("live");wake();init()}else{$("conn").textContent="로그인 필요";wakeLock?.release().catch(()=>{})}});
