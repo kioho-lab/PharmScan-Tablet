@@ -1,7 +1,7 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence,indexedDBLocalPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.5";
+import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.6";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
@@ -62,14 +62,44 @@ function lookup(gtin){const code=kd(gtin);if(!code||catalog.has(code)||missing.h
 function nameCell(gtin){const p=itemOf(gtin),v=E("div");v.append(E("div","medicine",p.name),E("div","sub",packLabel(p)+(p.cancelled?" · 취소품목":"")));return v}
 function td(tr,content){const e=E("td");e.append(content instanceof Node?content:document.createTextNode(String(content??"—")));tr.append(e)}
 function rowClass(o){return ({IN:"in",OUT:"out",RETURN:"return",BLOCKED:"blocked",UNDO:"undo"})[o]||""}
-function renderLive(){const rows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","CANCELLED"].includes(x.outcome));const hero=$("hero"),latest=rows[0];hero.replaceChildren();hero.className="hero "+(latest?rowClass(latest.outcome):"hero-empty");
+// Fit the entire latest medicine name to the actual width, not a character count.
+let heroNameWidth=0;
+function fitHeroName(){
+ const name=$("hero").querySelector(".hero-name");
+ if(!name||!name.clientWidth)return;
+ const width=name.clientWidth;heroNameWidth=width;
+ name.style.fontSize="";name.style.whiteSpace="nowrap";
+ const max=parseFloat(getComputedStyle(name).fontSize),min=Math.min(max,14);
+ const range=document.createRange();range.selectNodeContents(name);
+ const fits=()=>range.getBoundingClientRect().width<=width;
+ if(fits())return;
+ // Keep the full name readable. Only exceptionally narrow screens/very long names wrap.
+ name.style.fontSize=min+"px";
+ if(!fits()){name.style.whiteSpace="normal";return}
+ let low=min,high=max;
+ for(let i=0;i<12&&high-low>.1;i++){
+  const mid=(low+high)/2;name.style.fontSize=mid+"px";
+  if(fits())low=mid;else high=mid;
+ }
+ name.style.fontSize=Math.floor(low*10)/10+"px";
+}
+const heroNameObserver=typeof ResizeObserver==="function"?new ResizeObserver(()=>{
+ const name=$("hero").querySelector(".hero-name");
+ const width=name?.clientWidth||0;
+ if(width!==heroNameWidth){heroNameWidth=width;if(width)fitHeroName()}
+}):null;
+window.addEventListener("resize",fitHeroName);
+document.fonts?.ready.then(fitHeroName);
+document.fonts?.addEventListener("loadingdone",fitHeroName);
+function renderLive(){const rows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","CANCELLED"].includes(x.outcome));const hero=$("hero"),latest=rows[0];heroNameObserver?.disconnect();heroNameWidth=0;hero.replaceChildren();hero.className="hero "+(latest?rowClass(latest.outcome):"hero-empty");
  if(latest){const p=itemOf(latest.gtin),ident=E("div","hero-ident"),details=E("div","hero-details"),expiry=E("div","hero-expiry"),supplier=E("div","hero-supplier");
- ident.append(E("strong","hero-name",p.name),E("div","hero-pack",packLabel(p)));
+ const name=E("strong","hero-name",p.name);name.title=p.name;ident.append(name,E("div","hero-pack",packLabel(p)));
  expiry.append(E("span","hero-label","사용기한"),E("strong","hero-date",latest.expiry||"미확인"));
  supplier.append(E("span","hero-label","입고처"),E("strong","hero-vendor",latest.supplier||"미확인"));
  details.append(expiry,supplier);
  hero.append(E("span","hero-kind", (outcomeLabels[latest.outcome]||latest.outcome)+(latest.undone?" · 취소됨":"")),ident,details);
  if(historyDay!==dayOf())hero.classList.add("historic");
+ fitHeroName();heroNameObserver?.observe(ident);
  }else hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음");
  $("history").replaceChildren(...rows.map(e=>{const tr=E("tr",rowClass(e.outcome));td(tr,(outcomeLabels[e.outcome]||e.outcome)+(e.undone?" · 취소됨":""));td(tr,nameCell(e.gtin));td(tr,e.expiry);td(tr,e.supplier||"—");td(tr,asTime(e.updatedAt));const b=E("div");if(["IN","OUT","RETURN"].includes(e.outcome)&&!e.undone)b.append(btn("취소",()=>askUndo(e)));td(tr,b);return tr}));
  if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=6;tr.append(cell);$("history").append(tr)}
@@ -135,7 +165,7 @@ async function init(){const token=session;try{const s=await getDocFromServer(ref
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  }catch(e){info("초기 연결 실패: "+e.message)}}
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.5\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.6\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 // Persist only Firebase Authentication. Firestore remains memory-only.
 let authReady=false,loginBusy=false,logoutBusy=false,persistentAuth=false,deniedAccount=false;
 $("loginForm").onsubmit=async e=>{

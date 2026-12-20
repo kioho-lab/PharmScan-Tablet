@@ -44,3 +44,7 @@ nav button{padding:.43rem .78rem;min-height:36px}
 /* Read the latest item at a glance from a little farther away. */
 @media(min-width:701px){.hero .hero-name{font-size:clamp(1.55rem,3.1vw,2.55rem)}.hero-pack{font-size:clamp(1.2rem,2.1vw,1.7rem)}.hero .hero-date,.hero .hero-vendor{font-size:clamp(1.25rem,2.1vw,1.7rem)}}
 .hero .hero-vendor{white-space:normal;overflow-wrap:anywhere;max-width:12rem}
+
+/* Keep the name column inside the allocated grid cell even for an unbroken long name. */
+.hero-ident{grid-template-columns:minmax(0,1fr)}
+.hero .hero-name{display:block;min-width:0;white-space:nowrap;overflow-wrap:anywhere}
