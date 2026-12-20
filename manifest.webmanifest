@@ -1,13 +1,13 @@
 {
   "id": "./",
-  "name": "Pharm Scan · 약국 재고 관리",
-  "short_name": "Pharm Scan",
+  "name": "Pharm Desk · 약국 재고 관리",
+  "short_name": "Pharm Desk",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f1f4f2",
-  "theme_color": "#146d56",
+  "theme_color": "#f1f4f2",
   "icons": [
     {
       "src": "icon-192.png",
