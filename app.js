@@ -1,7 +1,7 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
-import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence,indexedDBLocalPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.4";
+import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.5";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
@@ -135,6 +135,51 @@ async function init(){const token=session;try{const s=await getDocFromServer(ref
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  }catch(e){info("초기 연결 실패: "+e.message)}}
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.4\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
-$("loginForm").onsubmit=async e=>{e.preventDefault();$("loginError").textContent="로그인 중";try{await signInWithEmailAndPassword(auth,$("email").value.trim(),$("pw").value);$("pw").value=""}catch(e){$("loginError").textContent="로그인 실패: "+e.code}};$("logout").onclick=()=>signOut(auth);
-await setPersistence(auth,inMemoryPersistence);onAuthStateChanged(auth,async u=>{session++;historyGeneration++;if(historyUnsub)historyUnsub();historyUnsub=null;historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();warningId="";modalType="";$("modal").hidden=true;info("");if(u&&u.uid!==UID){await signOut(auth);$("loginError").textContent="허가되지 않은 계정";return}$("login").hidden=!!u;$("app").hidden=!u;$("logout").hidden=!u;$("sound").hidden=!u;if(u){switchTab("live");wake();init()}else{$("conn").textContent="로그인 필요";wakeLock?.release().catch(()=>{})}});
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.5\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+// Persist only Firebase Authentication. Firestore remains memory-only.
+let authReady=false,loginBusy=false,logoutBusy=false,persistentAuth=false,deniedAccount=false;
+$("loginForm").onsubmit=async e=>{
+ e.preventDefault();if(!authReady||loginBusy)return;
+ loginBusy=true;deniedAccount=false;$("loginButton").disabled=true;$("loginError").textContent="로그인 중…";
+ try{
+  await signInWithEmailAndPassword(auth,$("email").value.trim(),$("pw").value);
+  $("pw").value="";
+ }catch(e){$("loginError").textContent="로그인 실패: "+(e.code||e.message)}
+ finally{loginBusy=false;$("loginButton").disabled=!authReady}
+};
+$("logout").onclick=async()=>{
+ if(logoutBusy)return;logoutBusy=true;$("logout").disabled=true;
+ try{await signOut(auth)}catch(e){info("로그아웃 실패 · 다시 시도하세요")}
+ finally{logoutBusy=false;$("logout").disabled=false}
+};
+// Same-origin browser and installed PWA can restore the SDK-managed session.
+try{await setPersistence(auth,browserLocalPersistence);persistentAuth=true}
+catch{
+ try{await setPersistence(auth,indexedDBLocalPersistence);persistentAuth=true}
+ catch{try{await setPersistence(auth,inMemoryPersistence)}catch{}}
+}
+$("loginHint").textContent=persistentAuth?"로그아웃하기 전까지 이 브라우저에 로그인 상태를 유지합니다.":"브라우저 저장 제한으로 로그인 상태를 유지할 수 없습니다.";
+onAuthStateChanged(auth,async u=>{
+ session++;historyGeneration++;
+ if(historyUnsub)historyUnsub();historyUnsub=null;
+ historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();
+ subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];suppliers=[];
+ catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();
+ warningId="";modalType="";$("modal").hidden=true;info("");
+ $("authLoading").hidden=true;
+ const allowed=!!u&&u.uid===UID;
+ $("login").hidden=allowed;$("app").hidden=!allowed;$("logout").hidden=!allowed;$("sound").hidden=!allowed;
+ authReady=!u||allowed;$("loginButton").disabled=!authReady||loginBusy;
+ $("conn").className="tag";$("conn").textContent=allowed?"서버 연결 중…":"로그인 필요";
+ if(!allowed){
+  wakeLock?.release().catch(()=>{});
+  for(const id of ["history","stockRows","returnContent","hero","modalContent","suppliers"])document.getElementById(id)?.replaceChildren();
+  $("pw").value="";
+  if(u){deniedAccount=true;$("loginError").textContent="허가되지 않은 계정";try{await signOut(auth)}catch{$("loginError").textContent="허가되지 않은 계정 · 브라우저를 다시 열어 주세요"}}
+  else $("loginError").textContent=deniedAccount?"허가되지 않은 계정":"";
+  return;
+ }
+ deniedAccount=false;$("loginError").textContent="";$("pw").value="";
+ switchTab("live");wake();init();
+ if(!persistentAuth)info("브라우저 저장 제한으로 재실행 시 로그인해야 합니다.");
+});
