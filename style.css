@@ -48,3 +48,28 @@ nav button{padding:.43rem .78rem;min-height:36px}
 /* Keep the name column inside the allocated grid cell even for an unbroken long name. */
 .hero-ident{grid-template-columns:minmax(0,1fr)}
 .hero .hero-name{display:block;min-width:0;white-space:nowrap;overflow-wrap:anywhere}
+
+/* V0.6.8 touch selection and fixed detail actions. */
+.selectionbar,.detail-toolbar{display:flex;align-items:center;gap:8px;background:#edf4fe;padding:5px 8px;border:1px solid #bbd3f1;border-radius:8px;color:#254e89}
+.selectionbar{flex:1 0 100%;justify-content:flex-end}
+.selectionbar strong,.detail-toolbar strong{margin-right:auto;white-space:nowrap}
+button.danger{background:#a92f3b;color:white;white-space:nowrap}
+button.danger-outline{background:#f7e0e3;color:#9c2c39;white-space:nowrap}
+.row-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;white-space:nowrap}
+.row-actions button{padding:.5rem .7rem;min-width:44px;white-space:nowrap}
+.row-check{width:22px;height:22px;accent-color:#2468b4;cursor:pointer;flex:none;margin:0}
+tr.selectable{cursor:pointer}
+tr.selected-row td{background:#dbeafe!important;border-top:2px solid #3975ba;border-bottom:2px solid #3975ba}
+tr.selected-row td:first-child{border-left:2px solid #3975ba}
+tr.selected-row td:last-child{border-right:2px solid #3975ba}
+#history td:nth-child(3),#history td:nth-child(4){white-space:nowrap}
+#modalContent.stock-detail{width:min(1100px,98%);max-height:88dvh;display:flex;flex-direction:column;overflow:hidden;gap:8px}
+.detail-title h2,.detail-title p{margin:0 0 4px}
+.detail-toolbar{flex:none;flex-wrap:wrap}
+.detail-scroll{overflow:auto;min-height:0;flex:1}
+.detailtable{margin:0;min-width:650px}
+.detailtable td:nth-child(3){white-space:nowrap}
+.batch-errors{max-height:35vh;overflow:auto;font-size:.9rem}
+/* V0.6.9: progressively render visible records, not the entire day at startup. */
+.more-row{display:flex;align-items:center;justify-content:center;gap:12px;padding:12px;background:#f1f4f2;color:#536b5e;font-size:.9rem}
+.more-row button{white-space:nowrap}
