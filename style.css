@@ -73,3 +73,23 @@ tr.selected-row td:last-child{border-right:2px solid #3975ba}
 /* V0.6.9: progressively render visible records, not the entire day at startup. */
 .more-row{display:flex;align-items:center;justify-content:center;gap:12px;padding:12px;background:#f1f4f2;color:#536b5e;font-size:.9rem}
 .more-row button{white-space:nowrap}
+
+/* V0.6.10: search and operation filter fit the existing toolbar in landscape. */
+.historyhead h2{flex:0 0 auto;white-space:nowrap}
+.history-search-tools{display:flex;align-items:center;gap:6px;flex:1 1 340px;min-width:0}
+.history-search-field{display:flex;align-items:center;gap:5px;flex:1 1 220px;max-width:320px;min-width:90px;height:35px;background:#fff;border:1px solid #c9d5ce;border-radius:7px;padding:0 8px}
+.history-search-field span{font-size:1.3rem;color:#627d70}
+#historySearch{border:0;padding:0;width:100%;height:100%;background:transparent;font-size:.9rem;outline:none}
+.history-search-field:focus-within{outline:2px solid #146d56}
+#historyKinds{display:flex;gap:2px;white-space:nowrap;flex-shrink:0}
+#historyKinds button,#historyGroup{padding:.38rem .65rem;white-space:nowrap;min-height:35px}
+#historyKinds button.active,#historyGroup[aria-pressed="true"]{background:#146d56;color:#fff}
+.history-group-row .medicine{cursor:pointer}
+.group-count{white-space:nowrap;font-weight:800}
+.history-group-detail{max-height:58vh;overflow:auto}
+.history-group-detail table{min-width:570px}
+@media(max-width:1150px){.historyhead{gap:5px}.history-search-tools{gap:4px;flex-basis:280px}
+#historyKinds button,#historyGroup{padding:.38rem .43rem}.history-search-field{min-width:78px}
+.historyhead button,.date-tools input{padding:.38rem .43rem}.date-tools{gap:3px}.date-tools input{min-width:7.3rem}
+#liveInfo{font-size:.8rem}}
+@media(max-width:850px){.historyhead{flex-wrap:wrap}.history-search-tools{flex:1 0 70%}.history-search-field{max-width:none}}
