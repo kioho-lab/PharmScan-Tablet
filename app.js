@@ -1,7 +1,8 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence,indexedDBLocalPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-import {initializeFirestore,memoryLocalCache,collection,doc,query,orderBy,where,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import {initializeFirestore,memoryLocalCache,Timestamp,collection,doc,query,orderBy,where,limit,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.10";
+import {StockCache,StockSync} from "./stock-sync.js?v=6.11";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
@@ -14,6 +15,8 @@ const PAGE=50;let historyVisible=PAGE,stockVisible=PAGE,historyTotal=0,stockTota
 const historyNodes=new Map(),stockNodes=new Map();
 let heroSignature=null,warningSignature=null,returnSignature=null,renderJob=0,legacyPromise=null,stockRevision=0,stockComputed=null,stockGroupsCache=null,productRevision=0;
 const stockById=new Map();
+let stockSync=null,stockSyncState=null;
+const stockCacheName="pharmdesk-stock-v1-"+config.projectId+"-"+UID;
 let dayKey=dayOf(),expiryCache=new Map();
 const timeFmt=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"});
 function daysCached(expiry){if(!expiryCache.has(expiry))expiryCache.set(expiry,remaining(expiry));return expiryCache.get(expiry)}
@@ -133,7 +136,7 @@ $("sound").onclick=async()=>{try{soundCtx||=new AudioContext();await soundCtx.re
 setInterval(()=>{if(warningId&&warnings.find(w=>w.id===warningId)?.status==="EXPIRED")play()},3500);
 async function wake(){try{if(document.visibilityState==="visible"&&navigator.wakeLock&&(!wakeLock||wakeLock.released))wakeLock=await navigator.wakeLock.request("screen")}catch{}}
 document.addEventListener("visibilitychange",()=>{if(auth.currentUser)wake()});document.addEventListener("click",()=>{if(auth.currentUser)wake()});
-function status(){const good=connected.size>=5&&navigator.onLine;$("conn").textContent=good?"실시간 연결":"서버 확인 필요";$("conn").className="tag "+(good?"ok":"bad")}
+function status(){const good=connected.size>=5&&navigator.onLine;$("conn").textContent=good?"실시간 연결":stockSyncState?.savedAt?"저장 재고 · 동기화 확인":"서버 확인 필요";$("conn").className="tag "+(good?"ok":"bad")}
 window.addEventListener("online",status);window.addEventListener("offline",status);
 function switchTab(t){if(tab!==t)historySelected.clear();tab=t;for(const id of ["live","stock","returns","settings"])$(id).hidden=id!==t;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));render()}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
@@ -271,19 +274,38 @@ function updateStockStat(cache,id,next){
  if(next){const value={...next,days:daysCached(next.expiry)},b=bucket(value.days,cache.period);cache.map.set(id,value);if(b===1)cache.soon++;if(b===2)cache.expired++}
  cache.ds=null
 }
-function applyStockSnapshot(s){
- syncDay();const changes=typeof s.docChanges==="function"?s.docChanges():null;
- if(!changes||!stockById.size){stockById.clear();for(const d of s.docs)stockById.set(d.id,{...d.data(),id:d.id});stockComputed=null}
- else{
-  for(const c of changes){
-   const id=c.doc.id,next=c.type==="removed"?null:{...c.doc.data(),id};
-   if(next)stockById.set(id,next);else stockById.delete(id);
-   if(stockComputed)updateStockStat(stockComputed,id,next)
-  }
- }
+function applyStockChanges(change){
+ syncDay();
+ if(change.replace){stockById.clear();for(const row of change.rows)stockById.set(row.id,row);stockComputed=null}
+ else for(const [id,next] of change.changes){if(next)stockById.set(id,next);else stockById.delete(id);if(stockComputed)updateStockStat(stockComputed,id,next)}
  units=[...stockById.values()];stockRevision++;
- if(stockComputed)stockComputed.rev=stockRevision;stockGroupsCache=null
+ if(stockComputed)stockComputed.rev=stockRevision;stockGroupsCache=null;
+ if(tab==="stock")renderStock();if(modalType==="detail"&&!modalBusy)renderDetail();
 }
+function stockSyncStatus(state){
+ stockSyncState=state;
+ if(state.live)connected.add("stock");else connected.delete("stock");
+ const mode=({loading:"저장 재고 확인 중",cached:"마지막 저장 재고 · 서버 확인 중",bootstrap:"전체 재고 동기화 중",syncing:"변경분 동기화 중",delta:"변경분 실시간 동기화",fallback:"전체 실시간 조회 모드",error:"재고 동기화 실패"})[state.mode]||"재고 확인 중";
+ const stampText=state.savedAt?(" · 기기 저장 "+timeFmt.format(new Date(state.savedAt))):"";
+ $("stockSyncInfo").textContent=(state.note||mode)+stampText;
+ $("stockSyncSettings").textContent=mode+" · "+state.count+"통 · 이번 수신 "+state.received+"건"+stampText+(state.note?" · "+state.note:"")+(state.cache?"":" · 기기 저장 사용 불가");
+ $("stockResync").disabled=["loading","bootstrap"].includes(state.mode);
+ status();
+}
+function startStockSync(){
+ const token=session,base=collection(db,"ps6Units"),fullQ=query(base,where("state","==","STOCK"));
+ const row=d=>({...d.data(),id:d.id});
+ const adapt=s=>({fromCache:s.metadata.fromCache,pending:s.metadata.hasPendingWrites,get rows(){return s.docs.map(row)},get changes(){return s.docChanges().map(c=>({id:c.doc.id,row:row(c.doc),removed:c.type==="removed"}))}});
+ const transport={
+  latest:async()=>{const s=await getDocsFromServer(query(base,orderBy("updatedAt","desc"),limit(1)));return s.docs[0]?.data()?.updatedAt||null},
+  full:async()=>{const s=await getDocsFromServer(fullQ);if(s.metadata.fromCache||s.metadata.hasPendingWrites)throw Error("서버 확인 필요");return s.docs.map(row)},
+  watch:(cursor,next,error)=>{const q=cursor?query(base,where("updatedAt",">=",new Timestamp(cursor.seconds,cursor.nanoseconds)),orderBy("updatedAt")):query(base,orderBy("updatedAt"));return onSnapshot(q,{includeMetadataChanges:true},s=>next(adapt(s)),error)},
+  watchFull:(next,error)=>onSnapshot(fullQ,{includeMetadataChanges:true},s=>next(adapt(s)),error)
+ };
+ stockSync=new StockSync({cache:new StockCache(stockCacheName,(s,n)=>new Timestamp(s,n)),transport,onRows:c=>{if(token===session)applyStockChanges(c)},onStatus:s=>{if(token===session)stockSyncStatus(s)}});
+ stockSync.start();
+}
+$("stockResync").onclick=()=>{if(!stockSync||modalBusy)return;if(confirm("서버에서 전체 재고를 다시 조회해 패드 저장본을 정리할까요? Firebase 데이터는 변경하지 않습니다."))stockSync.start(true)};
 function stockStats(){
  syncDay();
  if(!stockComputed||stockComputed.rev!==stockRevision||stockComputed.period!==period){
@@ -435,14 +457,14 @@ async function init(){
  const token=session;
  // Subscribe immediately rather than waiting for full catalog reads.
  historyReady=true;listenHistory();
- listen(query(collection(db,"ps6Units"),where("state","==","STOCK")),"stock",s=>applyStockSnapshot(s));
+ startStockSync();
  listen(query(collection(db,"ps6Events"),where("outcome","in",["PENDING","PENDING_UNKNOWN"])),"returns",s=>{const before=returns.length;returns=unpack(s).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0));if(!before&&returns.length&&!s.metadata.fromCache)switchTab("returns")});
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  try{const s=await getDocFromServer(ref("ps6Settings","main"));if(token===session&&!s.exists())await setDoc(ref("ps6Settings","main"),{warningDays:90,suppliers:defaults})}catch(e){if(token===session)info("설정 연결 실패: "+e.message)}
 }
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.10\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
-// Persist only Firebase Authentication. Firestore remains memory-only.
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.11\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+// Firestore SDK remains memory-only; the trusted device holds a separate stock replica.
 // One history sentinel keeps Android Back inside the PWA until the user confirms.
 const guardKey="pharmDeskBackGuard";let exiting=false;
 function armBack(){if(!history.state?.[guardKey])history.pushState({[guardKey]:true},"",location.href)}
@@ -489,6 +511,9 @@ catch{
 $("loginHint").textContent=persistentAuth?"로그아웃하기 전까지 이 브라우저에 로그인 상태를 유지합니다.":"브라우저 저장 제한으로 로그인 상태를 유지할 수 없습니다.";
 onAuthStateChanged(auth,async u=>{
  session++;historyGeneration++;
+ const oldStock=stockSync;stockSync=null;stockSyncState=null;
+ if(oldStock){oldStock.stop();oldStock.close().then(()=>{if(!u)new StockCache(stockCacheName,(s,n)=>new Timestamp(s,n)).clear().catch(()=>{})}).catch(()=>{})}
+ $("stockSyncInfo").textContent="재고 확인 중";$("stockSyncSettings").textContent="재고 동기화 확인 중";$("stockResync").disabled=true;
  if(historyUnsub)historyUnsub();historyUnsub=null;
  historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();
  subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];suppliers=[];

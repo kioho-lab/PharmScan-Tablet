@@ -93,3 +93,7 @@ tr.selected-row td:last-child{border-right:2px solid #3975ba}
 .historyhead button,.date-tools input{padding:.38rem .43rem}.date-tools{gap:3px}.date-tools input{min-width:7.3rem}
 #liveInfo{font-size:.8rem}}
 @media(max-width:850px){.historyhead{flex-wrap:wrap}.history-search-tools{flex:1 0 70%}.history-search-field{max-width:none}}
+
+/* Stock replica status stays compact on tablets; the full diagnostic is in Settings. */
+#stockSyncInfo{font-size:12px;white-space:normal;line-height:1.35}
+#stockSyncSettings{font-size:13px;overflow-wrap:anywhere}
