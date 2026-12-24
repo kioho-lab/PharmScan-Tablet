@@ -1,6 +1,11 @@
 // Read-only reconstruction from the authoritative stock and event journal.
 export function millis(v){if(v==null)return NaN;if(typeof v.toMillis==="function")return v.toMillis();if(v instanceof Date)return +v;return typeof v==="number"?v:Date.parse(v)}
 const changes={IN:1,OUT:-1,RETURN:-1};
+// Red is a subset of the low-quantity group; 10 units and 30% are strict boundaries.
+export function usageLevel(opening,current){
+ if(current===null||!Number.isFinite(current)||current>=10)return "normal";
+ return Number.isFinite(opening)&&opening>0&&current*10<opening*3?"critical":"watch";
+}
 export function dailyUsage(units,events,start,end,{originals=new Map(),today=false,productKey=gtin=>gtin}={}){
  start=millis(start);end=millis(end);
  const byId=new Map(events.map(e=>[e.id,e])), audits=new Map(), rows=new Map(), missing=new Set(), present=new Set(units.map(u=>u.id));
@@ -42,6 +47,7 @@ export function dailyUsage(units,events,start,end,{originals=new Map(),today=fal
   const uncertain=r.uncertain||op<0||close<0;
   const opening=uncertain?null:op,current=today?r.stock:uncertain?null:close;
   const ratio=opening>0&&current!==null?current/opening:null;
-  return {gtin:r.gtin,key:r.key,codes:[...r.codes].sort(),used:r.used,opening,current,ratio,low:current!==null&&(current===0||(ratio!==null&&ratio<=.3)),uncertain};
+  const level=usageLevel(opening,current);
+  return {gtin:r.gtin,key:r.key,codes:[...r.codes].sort(),used:r.used,opening,current,ratio,level,uncertain};
  })};
 }

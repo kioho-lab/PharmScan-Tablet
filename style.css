@@ -114,3 +114,9 @@ tr.selected-row td:last-child{border-right:2px solid #3975ba}
 #usageTable .usage-low .sub{color:#913542}
 #usageToday.is-today{background:#146d56;color:white}
 @media(max-width:700px){.usagehead{gap:6px}#usageSearch{max-width:none}#usageInfo{flex-basis:100%}#usageTable th button{white-space:normal}}
+
+/* V0.6.15: quantity-first stock warning, red is the critical subset. */
+#usageTable tr.usage-watch td{background:#fff0b8;color:#805300}
+#usageTable .usage-watch .sub{color:#76530d}
+#usageInfo .usage-watch-label{color:#805300;background:#fff0b8;border-radius:4px;padding:2px 5px;font-weight:700;white-space:nowrap}
+#usageInfo .usage-critical-label{color:#a52131;background:#fbe1e3;border-radius:4px;padding:2px 5px;font-weight:700;white-space:nowrap}

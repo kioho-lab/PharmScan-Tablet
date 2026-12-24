@@ -3,7 +3,7 @@ import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPe
 import {initializeFirestore,memoryLocalCache,Timestamp,collection,doc,query,orderBy,where,limit,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.10";
 import {displayDrugName} from "./drug-name.js?v=6.14";
-import {dailyUsage} from "./daily-usage.js?v=6.13";
+import {dailyUsage} from "./daily-usage.js?v=6.15";
 import {usageProductKey} from "./product-aliases.js?v=6.13";
 import {StockCache,StockSync} from "./stock-sync.js?v=6.11";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
@@ -461,9 +461,9 @@ function renderUsage(){
  if(tab!=="usage")return;
  refreshUsageDay();
  const today=usageDay===dayOf(),shared=usageSource==="shared";
- $("usageCurrentLabel").textContent=today?"현재 재고":"마감 재고";
+ $("usageCurrentLabel").title=today?"실시간 전체 재고":"선택 날짜 종료 시점의 전체 재고";
  for(const b of document.querySelectorAll("[data-usage-sort]")){
-  const k=b.dataset.usageSort,label=({name:"약품명 / 규격",opening:"아침 재고",used:"사용량",current:today?"현재 재고":"마감 재고"})[k];
+  const k=b.dataset.usageSort,label=({name:"약품명 / 규격",opening:"시작 재고",used:"사용량",current:"남은 재고"})[k];
   b.textContent=label+(usageSort===k?(usageAsc?" ↑":" ↓"):"");b.parentElement.setAttribute("aria-sort",usageSort===k?(usageAsc?"ascending":"descending"):"none");
  }
  const error=shared?historyError:usageError;
@@ -489,14 +489,17 @@ function renderUsage(){
   const cmp=typeof av==="string"?av.localeCompare(bv,"ko"):av-bv;
   return (usageAsc?cmp:-cmp)||a.gtin.localeCompare(b.gtin);
  });
- $("usageInfo").textContent=(q?filtered.length+" / ":"")+result.rows.length+"품목 · 30% 이하 "+result.rows.filter(r=>r.low).length+"품목"+(result.rows.some(r=>r.uncertain)?" · 일부 수량 확인 필요":"");
+ const watchCount=result.rows.filter(r=>r.level==="watch").length,criticalCount=result.rows.filter(r=>r.level==="critical").length;
+ $("usageInfo").replaceChildren(document.createTextNode((q?filtered.length+" / ":"")+result.rows.length+"품목 · "),E("span","usage-watch-label","주의 "+watchCount),document.createTextNode(" · "),E("span","usage-critical-label","부족 "+criticalCount));
+ if(result.rows.some(r=>r.uncertain))$("usageInfo").append(" · 일부 수량 확인 필요");
+ $("usageInfo").title="주의: 10통 미만 · 부족: 10통 미만이며 시작 재고 대비 30% 미만";
  if(!filtered.length){usageMessage(q?"검색 결과가 없습니다.":"해당 날짜의 출고 약품이 없습니다.");return}
  if(!usageRowsCache.size)$("usageRows").replaceChildren();
  reconcile($("usageRows"),usageRowsCache,filtered,r=>r.key,r=>JSON.stringify([r,productSignature(r.gtin)]),r=>{
-  const tr=E("tr",r.low?"usage-low":"");td(tr,nameCell(r.gtin));
+  const tr=E("tr",r.level==="critical"?"usage-low":r.level==="watch"?"usage-watch":"");td(tr,nameCell(r.gtin));
   td(tr,r.opening===null?"—":r.opening+"통");td(tr,r.used+"통");
   const current=E("div","",r.current===null?"—":r.current+"통");
-  if(r.ratio!==null)current.append(E("span","usage-ratio",Math.round(r.ratio*100)+"%"));
+  if(r.ratio!==null)current.append(E("span","usage-ratio",r.ratio<.3&&Math.round(r.ratio*100)===30?"30% 미만":Math.round(r.ratio*100)+"%"));
   td(tr,current);return tr;
  });
 }
@@ -557,7 +560,7 @@ async function init(){
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  try{const s=await getDocFromServer(ref("ps6Settings","main"));if(token===session&&!s.exists())await setDoc(ref("ps6Settings","main"),{warningDays:90,suppliers:defaults})}catch(e){if(token===session)info("설정 연결 실패: "+e.message)}
 }
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.14\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.15\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 // Firestore SDK remains memory-only; the trusted device holds a separate stock replica.
 // One history sentinel keeps Android Back inside the PWA until the user confirms.
 const guardKey="pharmDeskBackGuard";let exiting=false;
