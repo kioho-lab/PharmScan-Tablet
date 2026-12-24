@@ -1,7 +1,7 @@
 // Read-only reconstruction from the authoritative stock and event journal.
 export function millis(v){if(v==null)return NaN;if(typeof v.toMillis==="function")return v.toMillis();if(v instanceof Date)return +v;return typeof v==="number"?v:Date.parse(v)}
 const changes={IN:1,OUT:-1,RETURN:-1};
-export function dailyUsage(units,events,start,end,{originals=new Map(),today=false}={}){
+export function dailyUsage(units,events,start,end,{originals=new Map(),today=false,productKey=gtin=>gtin}={}){
  start=millis(start);end=millis(end);
  const byId=new Map(events.map(e=>[e.id,e])), audits=new Map(), rows=new Map(), missing=new Set(), present=new Set(units.map(u=>u.id));
  for(const e of events)if(e.outcome==="UNDO"&&e.originalEvent)audits.set(e.originalEvent,e);
@@ -11,14 +11,16 @@ export function dailyUsage(units,events,start,end,{originals=new Map(),today=fal
   const undo=millis(audits.get(e.id)?.updatedAt??e.undoAt);
   if(e.undone&&(!Number.isFinite(undo)||undo<end))continue;
   if(Number.isFinite(undo)&&undo<end)continue;
-  if(!rows.has(e.gtin))rows.set(e.gtin,{gtin:e.gtin,used:0,stock:0,delta:0,after:0,uncertain:false});
-  rows.get(e.gtin).used++;
+  const key=productKey(e.gtin);
+  if(!rows.has(key))rows.set(key,{gtin:e.gtin,key,codes:new Set(),used:0,stock:0,delta:0,after:0,uncertain:false});
+  const r=rows.get(key);r.codes.add(e.gtin);r.used++;
  }
- for(const u of units){const r=rows.get(u.gtin);if(r)r.stock++}
+ for(const u of units){const r=rows.get(productKey(u.gtin));if(r){r.stock++;r.codes.add(u.gtin)}}
  const last=new Map();
  for(const e of events){
-  const r=rows.get(e.gtin),t=millis(e.updatedAt);
+  const r=rows.get(productKey(e.gtin)),t=millis(e.updatedAt);
   if(!r||!(t>=start))continue;
+  r.codes.add(e.gtin);
   let d=changes[e.outcome];
   if(e.outcome==="UNDO"){
    const o=byId.get(e.originalEvent)||originals.get(e.originalEvent);
@@ -40,6 +42,6 @@ export function dailyUsage(units,events,start,end,{originals=new Map(),today=fal
   const uncertain=r.uncertain||op<0||close<0;
   const opening=uncertain?null:op,current=today?r.stock:uncertain?null:close;
   const ratio=opening>0&&current!==null?current/opening:null;
-  return {gtin:r.gtin,used:r.used,opening,current,ratio,low:current!==null&&(current===0||(ratio!==null&&ratio<=.3)),uncertain};
+  return {gtin:r.gtin,key:r.key,codes:[...r.codes].sort(),used:r.used,opening,current,ratio,low:current!==null&&(current===0||(ratio!==null&&ratio<=.3)),uncertain};
  })};
 }

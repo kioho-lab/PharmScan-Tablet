@@ -2,7 +2,8 @@ import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase
 import {getAuth,signInWithEmailAndPassword,signOut,setPersistence,browserLocalPersistence,indexedDBLocalPersistence,inMemoryPersistence,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {initializeFirestore,memoryLocalCache,Timestamp,collection,doc,query,orderBy,where,limit,onSnapshot,getDocsFromServer,getDocFromServer,setDoc,updateDoc,runTransaction,serverTimestamp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import {remaining,verdict,labels,outcomeLabels,kd,shard,product,packLabel,groupStock,canUndo,canReturn,dayOf,dayBounds,shiftDay} from "./logic.js?v=6.10";
-import {dailyUsage} from "./daily-usage.js?v=6.12";
+import {dailyUsage} from "./daily-usage.js?v=6.13";
+import {usageProductKey} from "./product-aliases.js?v=6.13";
 import {StockCache,StockSync} from "./stock-sync.js?v=6.11";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
@@ -470,7 +471,7 @@ function renderUsage(){
   $("usageInfo").textContent="서버 확인 중";usageMessage("재고와 처리내역 동기화 중…");return
  }
  const {start,end}=dayBounds(usageDay);
- const result=dailyUsage(units,shared?events:usageEvents,start,end,{originals:usageOriginals,today});
+ const result=dailyUsage(units,shared?events:usageEvents,start,end,{originals:usageOriginals,today,productKey:usageProductKey});
  const token=session,generation=usageGeneration;
  for(const id of result.missingOriginals)if(!usageRequested.has(id)){
   usageRequested.add(id);
@@ -480,7 +481,7 @@ function renderUsage(){
  }
  for(const r of result.rows)lookup(r.gtin,true);
  const q=normHistory($("usageSearch").value);
- const filtered=result.rows.filter(r=>{const p=itemOf(r.gtin);return [p.name,packLabel(p),r.gtin,kd(r.gtin)].some(v=>normHistory(v).includes(q))});
+ const filtered=result.rows.filter(r=>{const p=itemOf(r.gtin);return [p.name,packLabel(p),...r.codes,...r.codes.map(kd)].some(v=>normHistory(v).includes(q))});
  filtered.sort((a,b)=>{
   const av=usageSort==="name"?itemOf(a.gtin).name:a[usageSort],bv=usageSort==="name"?itemOf(b.gtin).name:b[usageSort];
   if(av==null||bv==null)return av==null?(bv==null?0:1):-1;
@@ -490,7 +491,7 @@ function renderUsage(){
  $("usageInfo").textContent=(q?filtered.length+" / ":"")+result.rows.length+"품목 · 30% 이하 "+result.rows.filter(r=>r.low).length+"품목"+(result.rows.some(r=>r.uncertain)?" · 일부 수량 확인 필요":"");
  if(!filtered.length){usageMessage(q?"검색 결과가 없습니다.":"해당 날짜의 출고 약품이 없습니다.");return}
  if(!usageRowsCache.size)$("usageRows").replaceChildren();
- reconcile($("usageRows"),usageRowsCache,filtered,r=>r.gtin,r=>JSON.stringify([r,productSignature(r.gtin)]),r=>{
+ reconcile($("usageRows"),usageRowsCache,filtered,r=>r.key,r=>JSON.stringify([r,productSignature(r.gtin)]),r=>{
   const tr=E("tr",r.low?"usage-low":"");td(tr,nameCell(r.gtin));
   td(tr,r.opening===null?"—":r.opening+"통");td(tr,r.used+"통");
   const current=E("div","",r.current===null?"—":r.current+"통");
@@ -555,7 +556,7 @@ async function init(){
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;renderSuppliers()});
  try{const s=await getDocFromServer(ref("ps6Settings","main"));if(token===session&&!s.exists())await setDoc(ref("ps6Settings","main"),{warningDays:90,suppliers:defaults})}catch(e){if(token===session)info("설정 연결 실패: "+e.message)}
 }
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.12\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.13\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 // Firestore SDK remains memory-only; the trusted device holds a separate stock replica.
 // One history sentinel keeps Android Back inside the PWA until the user confirms.
 const guardKey="pharmDeskBackGuard";let exiting=false;
