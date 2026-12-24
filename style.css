@@ -97,3 +97,20 @@ tr.selected-row td:last-child{border-right:2px solid #3975ba}
 /* Stock replica status stays compact on tablets; the full diagnostic is in Settings. */
 #stockSyncInfo{font-size:12px;white-space:normal;line-height:1.35}
 #stockSyncSettings{font-size:13px;overflow-wrap:anywhere}
+
+/* V0.6.12: daily usage, no extra inventory writes. */
+.usagehead h2{flex:0 0 auto;white-space:nowrap}
+#usageSearch{flex:1 1 160px;max-width:320px;height:36px;padding:5px 9px}
+#usageInfo{font-size:.85rem;color:#596e61;flex:0 1 auto}
+#usageTable th:first-child{width:46%}
+#usageTable th:not(:first-child){width:18%;text-align:center}
+#usageTable th button{background:none;padding:6px 2px;font-size:inherit;color:inherit;border-radius:4px;white-space:nowrap}
+#usageTable th button:focus-visible{outline:2px solid #146d56}
+#usageTable td{border-bottom:1px solid #e3eae5}
+#usageTable td:not(:first-child){text-align:center;font-variant-numeric:tabular-nums;font-size:1.15rem;font-weight:750}
+#usageTable td.usage-empty{text-align:center;font-weight:500;font-size:1rem;color:#596e61;padding:32px}
+#usageTable tr.usage-low td{background:#fbe1e3;color:#a52131}
+#usageTable .usage-ratio{display:block;font-size:.78rem;font-weight:600;margin-top:2px}
+#usageTable .usage-low .sub{color:#913542}
+#usageToday.is-today{background:#146d56;color:white}
+@media(max-width:700px){.usagehead{gap:6px}#usageSearch{max-width:none}#usageInfo{flex-basis:100%}#usageTable th button{white-space:normal}}

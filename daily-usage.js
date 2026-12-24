@@ -1,0 +1,45 @@
+// Read-only reconstruction from the authoritative stock and event journal.
+export function millis(v){if(v==null)return NaN;if(typeof v.toMillis==="function")return v.toMillis();if(v instanceof Date)return +v;return typeof v==="number"?v:Date.parse(v)}
+const changes={IN:1,OUT:-1,RETURN:-1};
+export function dailyUsage(units,events,start,end,{originals=new Map(),today=false}={}){
+ start=millis(start);end=millis(end);
+ const byId=new Map(events.map(e=>[e.id,e])), audits=new Map(), rows=new Map(), missing=new Set(), present=new Set(units.map(u=>u.id));
+ for(const e of events)if(e.outcome==="UNDO"&&e.originalEvent)audits.set(e.originalEvent,e);
+ for(const e of events){
+  const t=millis(e.updatedAt);
+  if(e.outcome!=="OUT"||!e.gtin||!(t>=start&&t<end))continue;
+  const undo=millis(audits.get(e.id)?.updatedAt??e.undoAt);
+  if(e.undone&&(!Number.isFinite(undo)||undo<end))continue;
+  if(Number.isFinite(undo)&&undo<end)continue;
+  if(!rows.has(e.gtin))rows.set(e.gtin,{gtin:e.gtin,used:0,stock:0,delta:0,after:0,uncertain:false});
+  rows.get(e.gtin).used++;
+ }
+ for(const u of units){const r=rows.get(u.gtin);if(r)r.stock++}
+ const last=new Map();
+ for(const e of events){
+  const r=rows.get(e.gtin),t=millis(e.updatedAt);
+  if(!r||!(t>=start))continue;
+  let d=changes[e.outcome];
+  if(e.outcome==="UNDO"){
+   const o=byId.get(e.originalEvent)||originals.get(e.originalEvent);
+   if(!o){if(e.originalEvent)missing.add(e.originalEvent);r.uncertain=true;continue}
+   if(o.gtin!==e.gtin||o.unitId!==e.unitId||!changes[o.outcome]){r.uncertain=true;continue}
+   d=-changes[o.outcome];
+  }
+  if(!d)continue;
+  if(e.outcome!=="UNDO"&&e.undone&&!audits.has(e.id)){r.uncertain=true}
+  r.delta+=d;if(t>=end)r.after+=d;
+  if(!e.unitId){r.uncertain=true;continue}
+  const prev=last.get(e.unitId);
+  if(!prev||prev.t<t)last.set(e.unitId,{t,d,r});
+  else if(prev.t===t&&prev.d!==d){r.uncertain=true;prev.r.uncertain=true}
+ }
+ for(const [id,v] of last)if(present.has(id)!==(v.d>0))v.r.uncertain=true;
+ return {missingOriginals:[...missing],rows:[...rows.values()].map(r=>{
+  const op=r.stock-r.delta,close=r.stock-r.after;
+  const uncertain=r.uncertain||op<0||close<0;
+  const opening=uncertain?null:op,current=today?r.stock:uncertain?null:close;
+  const ratio=opening>0&&current!==null?current/opening:null;
+  return {gtin:r.gtin,used:r.used,opening,current,ratio,low:current!==null&&(current===0||(ratio!==null&&ratio<=.3)),uncertain};
+ })};
+}
