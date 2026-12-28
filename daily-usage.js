@@ -1,10 +1,10 @@
 // Read-only reconstruction from the authoritative stock and event journal.
 export function millis(v){if(v==null)return NaN;if(typeof v.toMillis==="function")return v.toMillis();if(v instanceof Date)return +v;return typeof v==="number"?v:Date.parse(v)}
 const changes={IN:1,OUT:-1,RETURN:-1};
-// Red is a subset of the low-quantity group; 10 units and 30% are strict boundaries.
+// 0–3 units are always critical; otherwise 4–9 are critical only below 30%.
 export function usageLevel(opening,current){
  if(current===null||!Number.isFinite(current)||current>=10)return "normal";
- return Number.isFinite(opening)&&opening>0&&current*10<opening*3?"critical":"watch";
+ return current<=3||Number.isFinite(opening)&&opening>0&&current*10<opening*3?"critical":"watch";
 }
 export function dailyUsage(units,events,start,end,{originals=new Map(),today=false,productKey=gtin=>gtin}={}){
  start=millis(start);end=millis(end);
