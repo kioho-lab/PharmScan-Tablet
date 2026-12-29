@@ -8,13 +8,16 @@ import {takeReturnNotice} from "./return-notice.js?v=6.16";
 import {usageProductKey} from "./product-aliases.js?v=6.13";
 import {StockCache,StockSync} from "./stock-sync.js?v=6.11";
 import {outApprovalTransition} from "./out-approval.js?v=6.17";
+import {groupHistory,historyGroupKey,historyEligible,historyVisible as isHistoryVisible,sortHistoryDetail} from "./history-groups.js?v=6.18";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
 const btn=(s,fn,cls)=>{const b=E("button",cls,s);b.onclick=fn;return b};
 const ref=(c,id)=>doc(db,c,id), info=s=>{$("notice").textContent=s;$("notice").hidden=!s};
 let events=[],units=[],returns=[],warnings=[],catalog=new Map(),legacy=new Map(),shards=new Map(),lookups=new Map(),retryAfter=new Map(),missing=new Set(),suppliers=[],warningDays=90,period=90,filter="all",tab="live",subs=[],connected=new Set(),session=0,modalType="",soundCtx=null,soundOn=false,warningId="",wakeLock=null,modalBusy=false;
-const historySelected=new Set(), detailSelected=new Set();
+const historySelected=new Set(), detailSelected=new Set(), historyDetailSelected=new Set();
+let historyDetailKey=null,historyDetailWork=false,historyDetailQuery="",historyDetailDay="",historyDetailSignature=null;
+const locallyUndone=new Set();
 let detailGtin=null, detailIds=null;
 const PAGE=50;let historyVisible=PAGE,stockVisible=PAGE,historyTotal=0,stockTotal=0;
 const historyNodes=new Map(),stockNodes=new Map();
@@ -68,40 +71,38 @@ for(const b of document.querySelectorAll("[data-history-kind]"))b.onclick=()=>{
  setHistoryFilters()
 };
 $("historyGroup").onclick=()=>{historyGrouped=!historyGrouped;$("historyGroup").setAttribute("aria-pressed",String(historyGrouped));setHistoryFilters()};
-function groupedHistory(rows){
- const map=new Map(),out=[];
- for(const e of rows){
-  // Old events have no work ID; never guess grouping from nearby timestamps.
-  if(!e.workId||!["IN","OUT","RETURN","BLOCKED"].includes(e.outcome)){out.push(e);continue}
-  const key=JSON.stringify([e.workId,e.mode,e.supplierId||e.supplier||""]);
-  let group=map.get(key);
-  if(!group){group={...e,id:"work:"+key,group:true,items:[]};map.set(key,group);out.push(group)}
-  group.items.push(e)
- }
- return out
+function groupedHistory(rows,work=historyGrouped){return groupHistory(rows,{work,productKey:usageProductKey})}
+function historyRows(){return events.filter(isHistoryVisible).map(e=>locallyUndone.has(e.id)&&!e.undone?{...e,undone:true}:e)}
+function getHistoryDetail(){
+ if(historyDetailDay!==historyDay)return [];
+ return historyRows().filter(e=>historyGroupKey(e,historyDetailWork,usageProductKey)===historyDetailKey&&historyMatches(e,historyDetailQuery,"all"));
 }
-function groupDetail(group){
- const title=E("h2","","작업별 처리내역");
- const items=group.items,valid=items.filter(historyEligible);
- const head=E("p","",group.supplier||"입고처 미확인");
- const summary=E("p","",(historyText||historyKind!=="all"?"검색 일치 ":"")+"처리 "+items.length+"건 / 유효 "+valid.length+"건");
- const holder=E("div","history-group-detail"),table=E("table","detailtable"),thead=E("thead"),hr=E("tr");
- for(const v of ["약품명 / 규격","수량","제조번호","일련번호","사용기한","처리 상태"])hr.append(E("th","",v));
- thead.append(hr);table.append(thead);
- const body=E("tbody"),by=new Map();
- for(const item of items){const key=item.gtin;if(!by.has(key))by.set(key,[]);by.get(key).push(item)}
- const expanded=new Set();
- const populate=()=>{
-  body.replaceChildren();
-  for(const [gtin,entries] of by){
-   const tr=E("tr","history-group-row");
-   const name=btn(displayDrugName(itemOf(gtin).name)+" "+(expanded.has(gtin)?"▲":"▼"),()=>{if(expanded.has(gtin))expanded.delete(gtin);else expanded.add(gtin);populate()});
-   td(tr,name);td(tr,entries.filter(historyEligible).length+"통 / "+entries.length+"건");td(tr,"—");td(tr,"—");td(tr,"—");td(tr,"상세 열기");body.append(tr);
-   if(expanded.has(gtin))for(const e of entries){const detail=E("tr",rowClass(e.outcome));td(detail,packLabel(itemOf(e.gtin)));td(detail,"1건");td(detail,e.lot||"—");td(detail,e.serial||"—");td(detail,e.expiry||"—");td(detail,(outcomeLabels[e.outcome]||e.outcome)+(e.undone?" · 취소됨":""));body.append(detail)}
-  }
- };
- for(const gtin of by.keys())lookup(gtin,true);populate();table.append(body);holder.append(table);
- showModal("history-group",[title,head,summary,holder,btn("닫기",closeModal,"primary")])
+function openHistoryDetail(group,work=historyGrouped,query=historyText){
+ if(modalBusy)return;historyDetailKey=group.id;historyDetailWork=work;historyDetailQuery=query;historyDetailDay=historyDay;historyDetailSelected.clear();historyDetailSignature=null;renderHistoryDetail(true)
+}
+function renderHistoryDetail(force=false){
+ if(!historyDetailKey||modalBusy)return;
+ const rows=sortHistoryDetail(getHistoryDetail()),valid=new Set(rows.filter(historyEligible).map(e=>e.id));
+ for(const id of historyDetailSelected)if(!valid.has(id))historyDetailSelected.delete(id);
+ const codes=new Set(rows.map(e=>usageProductKey(e.gtin))),first=rows[0],kind=first?.outcome,kindLabel=outcomeLabels[kind]||"처리",multi=codes.size>1;
+ const sig=JSON.stringify([historyDetailKey,rows.map(e=>[e.id,e.undone,e.supplier,e.expiry,e.lot,e.serial,e.updatedAt?.toMillis(),...productSignature(e.gtin)]),[...historyDetailSelected]]);
+ if(!force&&modalType==="history-detail"&&sig===historyDetailSignature)return;
+ historyDetailSignature=sig;
+ const oldScroll=modalType==="history-detail"?$("modalContent").querySelector(".detail-scroll")?.scrollTop||0:0;
+ const title=E("div","detail-title");title.append(E("h2","",first&&!multi?displayDrugName(itemOf(first.gtin).name):"작업별 처리내역"),E("p","sub",(first&&!multi?packLabel(itemOf(first.gtin))+" · ":"")+kindLabel+" · "+valid.size+"통"+(rows.length!==valid.size?" / 기록 "+rows.length+"건":"")+" · "+historyDetailDay+(historyDetailQuery?" · 검색 일치":"")));
+ const toolbar=E("div","detail-toolbar"),count=E("strong"),selectAll=btn("전체 선택",()=>{for(const id of valid)historyDetailSelected.add(id);renderHistoryDetail(true)}),clear=btn("선택 해제",()=>{historyDetailSelected.clear();renderHistoryDetail(true)}),bulk=btn("선택 "+kindLabel+" 취소",()=>{const chosen=getHistoryDetail().filter(e=>historyDetailSelected.has(e.id)&&historyEligible(e));if(chosen.length)confirmBatch(chosen,"history-detail")},"danger");
+ function update(){historyDetailSignature=null;count.textContent=historyDetailSelected.size+"통 선택";bulk.textContent="선택 "+kindLabel+" 취소 ("+historyDetailSelected.size+")";bulk.disabled=!historyDetailSelected.size||modalBusy;clear.disabled=!historyDetailSelected.size||modalBusy;selectAll.disabled=!valid.size||historyDetailSelected.size===valid.size||modalBusy}
+ toolbar.append(count,selectAll,clear,bulk,btn("닫기",closeModal));
+ const wrap=E("div","detail-scroll"),table=E("table","detailtable history-detail-table"),thead=E("thead"),h=E("tr"),body=E("tbody");
+ for(const n of [...(multi?["약품명 / 규격"]:[]),"제조번호","일련번호","사용기한","입고처","처리시간","선택 / 취소"])h.append(E("th","",n));thead.append(h);table.append(thead,body);wrap.append(table);
+ for(const e of rows){
+  const tr=E("tr",e.undone?"history-cancelled":"");if(multi)td(tr,nameCell(e.gtin));
+  for(const v of [e.lot||"—",e.serial||(e.tracking==="MANUAL"?"수량 관리":"—"),e.expiry||"—",e.supplier||"미확인",asTime(e.updatedAt)])td(tr,v);
+  const actions=E("div","row-actions");if(historyEligible(e))actions.append(selectionCheck(tr,e.id,historyDetailSelected,update),btn("취소",()=>confirmBatch([e],"history-detail"),"danger-outline"));else actions.append(E("span","sub",e.undone?"취소됨":outcomeLabels[e.outcome]||e.outcome));
+  td(tr,actions);body.append(tr);
+ }
+ if(!rows.length){const tr=E("tr"),cell=E("td","","표시할 처리 기록이 없습니다.");cell.colSpan=6+(multi?1:0);tr.append(cell);body.append(tr)}
+ update();showModal("history-detail",[title,toolbar,wrap]);wrap.scrollTop=oldScroll;historyDetailSignature=sig;
 }
 let historyDay=dayOf(),followToday=true,historyReady=false,historyLoading=true,historyError="",historyUnsub=null,historyGeneration=0;
 const defaults=["동원약품","지오영","정원약품","부광메디카","지오팜","기존 재고"].map((name,i)=>({id:"supplier"+i,name,active:true}));
@@ -137,7 +138,7 @@ $("prevDay").onclick=()=>chooseDay(shiftDay(historyDay,-1));
 $("nextDay").onclick=()=>chooseDay(shiftDay(historyDay,1));
 $("todayDay").onclick=()=>chooseDay(dayOf());
 document.addEventListener("visibilitychange",()=>{if(auth.currentUser&&document.visibilityState==="visible"){refreshDay();if(syncDay())render()}});
-function play(){if(!soundOn||!soundCtx)return;try{[0,.22,.44].forEach(t=>{const o=soundCtx.createOscillator(),g=soundCtx.createGain();o.frequency.value=740;o.connect(g);g.connect(soundCtx.destination);g.gain.value=.15;o.start(soundCtx.currentTime+t);o.stop(soundCtx.currentTime+t+.16)})}catch{}}
+function play(){if(!soundOn||soundCtx?.state!=="running")return;try{[0,.22,.44].forEach(t=>{const o=soundCtx.createOscillator(),g=soundCtx.createGain();o.frequency.value=740;o.connect(g);g.connect(soundCtx.destination);g.gain.value=.15;o.start(soundCtx.currentTime+t);o.stop(soundCtx.currentTime+t+.16)})}catch{}}
 const announcedReturns=new Set(),announcedOut=new Set();
 function speakNotice(phrase){
  try{
@@ -159,13 +160,34 @@ function announceOut(e){
  if(!soundOn||!connected.has("alerts")||e?.outcome!=="PENDING_OUT"||announcedOut.has(e.id))return false;
  announcedOut.add(e.id);speakNotice("유효기간 임박 약품입니다. 출고하시겠습니까?");return true;
 }
-$("sound").onclick=async()=>{try{soundCtx||=new AudioContext();await soundCtx.resume();soundOn=!soundOn;$("sound").textContent=soundOn?"경고음 끄기":"경고음 켜기";if(soundOn){const r=announceReturns(),o=announceOut(warnings.find(e=>e.outcome==="PENDING_OUT"));if(!r&&!o)play()}else window.speechSynthesis?.cancel()}catch{info("경고음 사용 불가")}};
+const SOUND_PREF="pharmdesk-sound-enabled";
+let soundWanted=true;try{soundWanted=localStorage.getItem(SOUND_PREF)!=="off"}catch{}
+function syncSound(){
+ const was=soundOn;soundOn=soundWanted&&soundCtx?.state==="running"&&auth.currentUser?.uid===UID;
+ $("sound").textContent=!soundWanted?"경고음 켜기":soundOn?"경고음 끄기":"경고음 대기";
+ $("sound").title=soundWanted&&!soundOn?"브라우저 제한 · 화면을 한번 터치하면 활성화됩니다":"경고음 설정";
+ if(soundOn&&!was){const r=announceReturns(),o=announceOut(warnings.find(e=>e.outcome==="PENDING_OUT"));if(!r&&!o&&warnings.length)play()}
+}
+function activateSound(){
+ if(!soundWanted||auth.currentUser?.uid!==UID){syncSound();return}
+ try{
+  if(!soundCtx||soundCtx.state==="closed"){soundCtx=new (window.AudioContext||window.webkitAudioContext)();soundCtx.addEventListener("statechange",syncSound)}
+  syncSound();if(soundCtx.state!=="running")soundCtx.resume().then(syncSound).catch(syncSound);
+ }catch{syncSound()}
+}
+$("sound").onclick=()=>{
+ if(soundWanted&&!soundOn){activateSound();return}
+ soundWanted=!soundWanted;try{localStorage.setItem(SOUND_PREF,soundWanted?"on":"off")}catch{}
+ if(soundWanted)activateSound();else{syncSound();window.speechSynthesis?.cancel()}
+};
+for(const type of ["click","pointerup","keydown"])document.addEventListener(type,e=>{if(!e.target.closest?.("#sound")&&soundWanted&&!soundOn)activateSound()},{capture:true});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")activateSound()});
 setInterval(()=>{if(warningId&&warnings.find(w=>w.id===warningId)?.status==="EXPIRED")play()},3500);
 async function wake(){try{if(document.visibilityState==="visible"&&navigator.wakeLock&&(!wakeLock||wakeLock.released))wakeLock=await navigator.wakeLock.request("screen")}catch{}}
 document.addEventListener("visibilitychange",()=>{if(auth.currentUser)wake()});document.addEventListener("click",()=>{if(auth.currentUser)wake()});
 function status(){const good=connected.size>=5&&navigator.onLine;$("conn").textContent=good?"실시간 연결":stockSyncState?.savedAt?"저장 재고 · 동기화 확인":"서버 확인 필요";$("conn").className="tag "+(good?"ok":"bad")}
 window.addEventListener("online",()=>{status();renderWarnings();if(tab==="usage")scheduleRender()});window.addEventListener("offline",()=>{status();renderWarnings();if(tab==="usage")scheduleRender()});
-function switchTab(t){if(tab!==t)historySelected.clear();if(tab==="usage"&&t!=="usage")stopUsage();tab=t;for(const id of ["live","stock","returns","usage","settings"])$(id).hidden=id!==t;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));render()}
+function switchTab(t,resetSearch=true){if(tab!==t)historySelected.clear();if(tab==="usage"&&t!=="usage")stopUsage();tab=t;if(resetSearch){if(t==="live"){$("historySearch").value="";historyText="";historySelected.clear();resetHistoryWindow()}else if(t==="stock"){$("stockSearch").value="";resetStockWindow()}else if(t==="usage"){$("usageSearch").value="";$("usage").querySelector(".listwrap").scrollTop=0}}for(const id of ["live","stock","returns","usage","settings"])$(id).hidden=id!==t;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("active",b.dataset.tab===t));render()}
 document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 const itemOf=gtin=>{const code=kd(gtin),p=catalog.get(code);if(p)return p;const candidate=missing.has(gtin)&&code?(legacy.get(code.slice(3,11)+"0")||legacy.get(code.slice(3,12))):null;return {name:candidate?candidate.name+" (기존 목록 후보)":missing.has(gtin)?"미등록 약품":"약품 정보 조회 중",code:code||gtin}};
 const CATALOG_CACHE="pharmdesk-master-20261130";
@@ -240,7 +262,6 @@ const heroNameObserver=typeof ResizeObserver==="function"?new ResizeObserver(()=
 window.addEventListener("resize",fitHeroName);
 document.fonts?.ready.then(fitHeroName);
 document.fonts?.addEventListener("loadingdone",fitHeroName);
-function historyEligible(e){return ["IN","OUT","RETURN"].includes(e.outcome)&&!e.undone}
 function selectionCheck(tr,id,selected,update){
  const c=E("input","row-check");c.type="checkbox";c.checked=selected.has(id);c.setAttribute("aria-label","기록 선택");tr.classList.add("selectable");tr.classList.toggle("selected-row",c.checked);
  function set(v){if(modalBusy){c.checked=selected.has(id);return}if(v)selected.add(id);else selected.delete(id);c.checked=v;tr.classList.toggle("selected-row",v);update()}
@@ -258,41 +279,33 @@ $("clearHistorySelection").onclick=()=>{historySelected.clear();renderLive()};
 $("bulkUndo").onclick=()=>{const chosen=events.filter(e=>historySelected.has(e.id)&&historyEligible(e));if(chosen.length)confirmBatch(chosen,"history")};
 function renderLive(){
  if(tab!=="live")return;
- const allRows=events.filter(x=>!["PENDING","PENDING_UNKNOWN","PENDING_OUT","CANCELLED"].includes(x.outcome)),hero=$("hero"),latest=allRows[0];
+ const allRows=historyRows(),allGroups=groupedHistory(allRows,false),latest=allGroups[0],hero=$("hero");
  if(historyText)for(const e of allRows)lookup(e.gtin);
- const rows=allRows.filter(e=>historyMatches(e,historyText,historyKind));
- const display=historyGrouped?groupedHistory(rows):rows;
+ const rows=allRows.filter(e=>historyMatches(e,historyText,historyKind)),display=groupedHistory(rows);
  historyTotal=display.length;const visible=display.slice(0,historyVisible);
  const searching=!!historyText&&allRows.some(e=>{const code=kd(e.gtin);return code&&!catalog.has(code)&&!missing.has(e.gtin)});
- if(latest)lookup(latest.gtin,true);for(const e of visible){if(e.group){for(const item of e.items)lookup(item.gtin)}else lookup(e.gtin)}
- const hs=JSON.stringify([historyDay,historyLoading,historyError,latest?.id,latest?.outcome,latest?.undone,latest?.expiry,latest?.supplier,latest&&productSignature(latest.gtin)]);
+ if(latest)lookup(latest.gtin,true);for(const g of visible)for(const gtin of new Set(g.items.map(e=>e.gtin)))lookup(gtin);
+ const label=g=>outcomeLabels[g.outcome]||g.outcome;
+ const quantity=g=>["IN","OUT","RETURN"].includes(g.outcome)?g.count+"통":g.items.length+"건";
+ const hs=JSON.stringify([historyDay,historyLoading,historyError,latest?.id,latest?.latest.id,latest?.count,latest&&productSignature(latest.gtin)]);
  if(hs!==heroSignature){
   heroSignature=hs;heroNameObserver?.disconnect();heroNameWidth=0;hero.replaceChildren();hero.className="hero "+(latest?rowClass(latest.outcome):"hero-empty");
-  if(latest){const p=itemOf(latest.gtin),ident=E("div","hero-ident"),details=E("div","hero-details"),expiry=E("div","hero-expiry"),supplier=E("div","hero-supplier");
-   const name=E("strong","hero-name",displayDrugName(p.name));name.title=displayDrugName(p.name);ident.append(name,E("div","hero-pack",packLabel(p)));
-   expiry.append(E("span","hero-label","사용기한"),E("strong","hero-date",latest.expiry||"미확인"));
-   supplier.append(E("span","hero-label","입고처"),E("strong","hero-vendor",latest.supplier||"미확인"));
-   details.append(expiry,supplier);hero.append(E("span","hero-kind",(outcomeLabels[latest.outcome]||latest.outcome)+(latest.undone?" · 취소됨":"")),ident,details);
+  if(latest){const p=itemOf(latest.gtin),ident=E("div","hero-ident"),name=E("strong","hero-name",displayDrugName(p.name));name.title=displayDrugName(p.name);ident.append(name,E("div","hero-pack",packLabel(p)));
+   hero.append(E("span","hero-kind",label(latest)),ident,E("strong","hero-quantity",quantity(latest)));hero.onclick=()=>openHistoryDetail(latest,false,"");
    if(historyDay!==dayOf())hero.classList.add("historic");fitHeroName();heroNameObserver?.observe(ident)
-  }else hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음")
+  }else{hero.onclick=null;hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음")}
  }
- const valid=new Set(rows.filter(historyEligible).map(e=>e.id));for(const id of historySelected)if(!valid.has(id))historySelected.delete(id);
  const tbody=$("history");
- reconcile(tbody,historyNodes,visible,e=>e.id,e=>JSON.stringify([e.outcome,e.undone,e.expiry,e.supplier,e.updatedAt?.toMillis(),...productSignature(e.gtin),e.group&&e.items.map(i=>[i.id,i.undone,...productSignature(i.gtin)])]),e=>{
-   if(e.group){
-    const tr=E("tr",rowClass(e.outcome)+" history-group-row"),names=new Set(e.items.map(i=>i.gtin)),ok=e.items.filter(historyEligible).length;
-    td(tr,(outcomeLabels[e.outcome]||e.outcome)+" 묶음");
-    const desc=E("div");desc.append(E("div","medicine",names.size===1?displayDrugName(itemOf(e.gtin).name):names.size+"품목"),E("div","sub group-count",ok+"통 / "+e.items.length+"건"));td(tr,desc);
-    const expiries=[...new Set(e.items.map(i=>i.expiry).filter(Boolean))].sort();
-    td(tr,expiries.length>1?expiries[0]+" 외 "+(expiries.length-1)+"종":expiries[0]||"—");td(tr,e.supplier||"—");td(tr,asTime(e.updatedAt));td(tr,btn("상세",()=>groupDetail(e)));return tr
-   }
-   const tr=E("tr",rowClass(e.outcome));td(tr,(outcomeLabels[e.outcome]||e.outcome)+(e.undone?" · 취소됨":""));td(tr,nameCell(e.gtin));td(tr,e.expiry);td(tr,e.supplier||"—");td(tr,asTime(e.updatedAt));const b=E("div","row-actions");
-   if(historyEligible(e))b.append(selectionCheck(tr,e.id,historySelected,updateHistorySelection),btn("취소",()=>askUndo(e)));td(tr,b);return tr
- },(tr,e)=>{const c=tr.querySelector(".row-check");if(c){c.checked=historySelected.has(e.id);tr.classList.toggle("selected-row",c.checked)}});
- updateHistorySelection();
- if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":searching?"약품명 확인 중…":historyText||historyKind!=="all"?"검색 결과 없음":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=6;tr.append(cell);tbody.append(tr)}
+ reconcile(tbody,historyNodes,visible,g=>g.id,g=>JSON.stringify([g.outcome,g.count,g.items.length,[...new Set(g.items.map(e=>usageProductKey(e.gtin)))],...productSignature(g.gtin)]),g=>{
+   const tr=E("tr",rowClass(g.outcome)+" history-product-row"),names=new Set(g.items.map(i=>usageProductKey(i.gtin)));
+   td(tr,label(g));td(tr,names.size===1?nameCell(g.gtin):E("strong","medicine",names.size+"품목 · 작업 묶음"));
+   const qty=E("div","history-quantity",quantity(g));if(g.items.length>g.count&&["IN","OUT","RETURN"].includes(g.outcome))qty.append(E("span","sub","취소 "+(g.items.length-g.count)+"통"));td(tr,qty);
+   td(tr,btn("상세 ›",()=>openHistoryDetail(g),"history-detail-button"));return tr
+ },(tr,g)=>{tr.onclick=e=>{if(!e.target.closest("button,input"))openHistoryDetail(g)};tr.querySelector("button").onclick=()=>openHistoryDetail(g)});
+ if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":searching?"약품명 확인 중…":historyText||historyKind!=="all"?"검색 결과 없음":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=4;tr.append(cell);tbody.append(tr)}
  $("liveInfo").textContent=historyLoading?"조회 중":historyError?"조회 실패":(historyText||historyKind!=="all")?("검색 "+rows.length+" / "+allRows.length+"건"+(searching?" · 확인 중":"")):(historyDay===dayOf()?"오늘 ":"선택일 ")+allRows.length+"건";
- $("historyMoreBar").hidden=display.length<=historyVisible;$("historyShown").textContent=visible.length+" / "+display.length+(historyGrouped?"개 묶음/기록 표시":"건 표시");
+ $("historyMoreBar").hidden=display.length<=historyVisible;$("historyShown").textContent=visible.length+" / "+display.length+"개 묶음 표시";
+ if(modalType==="history-detail"&&!modalBusy)renderHistoryDetail();
 }
 function bucket(d,threshold){return d===null?0:d<0?2:d<=threshold?1:0}
 function updateStockStat(cache,id,next){
@@ -359,8 +372,8 @@ function renderStock(){
  reconcile($("stockRows"),stockNodes,visible,g=>g.gtin,g=>JSON.stringify([g.units.length,g.expiry,verdict(daysCached(g.expiry),period),...productSignature(g.gtin)]),g=>{const s=verdict(daysCached(g.expiry),period),tr=E("tr",s==="SOON"?"soon":s==="EXPIRED"?"expired":"");td(tr,nameCell(g.gtin));td(tr,g.units.length+"통");td(tr,g.expiry||"미확인");td(tr,labels[s]);td(tr,btn("상세",()=>stockDetail(g)));return tr},(tr,g)=>{tr.querySelector("button").onclick=()=>stockDetail(g)});
  $("stockMoreBar").hidden=groups.length<=stockVisible;$("stockShown").textContent=visible.length+" / "+groups.length+"품목 표시";
 }
-function showModal(type,content){modalType=type;$("modalContent").classList.toggle("stock-detail",type==="detail");$("modalContent").replaceChildren(...content);$("modal").hidden=false}
-function closeModal(){if(modalBusy)return;modalType="";detailSelected.clear();detailGtin=null;detailIds=null;$("modal").hidden=true;renderWarnings()}
+function showModal(type,content){modalType=type;$("modalContent").classList.toggle("stock-detail",["detail","history-detail"].includes(type));$("modalContent").replaceChildren(...content);$("modal").hidden=false}
+function closeModal(){if(modalBusy)return;modalType="";detailSelected.clear();detailGtin=null;detailIds=null;historyDetailSelected.clear();historyDetailKey=null;historyDetailSignature=null;$("modal").hidden=true;renderWarnings()}
 function stockDetail(g){
  detailGtin=g.gtin;detailIds=new Set(g.units.map(u=>u.id));detailSelected.clear();renderDetail()
 }
@@ -417,15 +430,17 @@ async function originalReceipt(u){
 }
 function confirmBatch(items,kind){
  if(modalBusy||!items.length)return;const detail=kind==="detail";
- const goBack=()=>detail?renderDetail():closeModal();
- showModal("batch-confirm",[E("h2","",detail?"재고 삭제":"일괄 처리 취소"),E("p","",items.length+(detail?"통을 재고에서 제외할까요?":"건의 처리 기록을 취소할까요?")),E("p","sub","취소 이력을 남기며, 이후 작업이 있거나 승인 대기 중인 항목은 제외합니다."),btn("돌아가기",goBack),btn(detail?"삭제 확정":"취소 확정",()=>runBatch(items,kind),"danger")]);
+ const inHistory=kind==="history-detail",goBack=()=>detail?renderDetail():inHistory?renderHistoryDetail(true):closeModal();
+ const operation=inHistory?items[0].outcome:null,label=operation?outcomeLabels[operation]+" 취소":"일괄 처리 취소";
+ const effect=operation==="IN"?"통의 입고를 취소합니다. 해당 수량은 재고에서 제외됩니다.":operation==="OUT"||operation==="RETURN"?"통의 "+outcomeLabels[operation]+"를 취소합니다. 해당 수량은 재고로 복구됩니다.":"건의 처리 기록을 취소할까요?";
+ showModal("batch-confirm",[E("h2","",detail?"재고 삭제":label),E("p","",items.length+(detail?"통을 재고에서 제외할까요?":effect)),E("p","sub","취소 이력을 남기며, 이후 작업이 있거나 승인 대기 중인 항목은 제외합니다."),btn("돌아가기",goBack),btn(detail?"삭제 확정":inHistory?label+" 확정":"취소 확정",()=>runBatch(items,kind),"danger")]);
 }
 async function runBatch(items,kind){
  if(modalBusy)return;modalBusy=true;const token=session,detail=kind==="detail",failed=[];let ok=0;
  const progress=E("p","","0 / "+items.length+" 처리 중…");showModal("batch-running",[E("h2","","처리 중"),progress,E("p","sub","완료될 때까지 화면을 닫지 마세요.")]);
  for(let i=0;i<items.length;i++){
   const e=items[i];if(token!==session)break;
-  try{if(detail){const original=await originalReceipt(e);await undoRecord(original,e);detailSelected.delete(e.id);detailIds?.delete(e.id)}else{await undoRecord(e);historySelected.delete(e.id)}ok++}
+  try{if(detail){const original=await originalReceipt(e);await undoRecord(original,e);detailSelected.delete(e.id);detailIds?.delete(e.id)}else{await undoRecord(e);locallyUndone.add(e.id);historySelected.delete(e.id);historyDetailSelected.delete(e.id)}ok++}
   catch(err){failed.push({e,message:err.message})}
   progress.textContent=(i+1)+" / "+items.length+" 처리 중…";
  }
@@ -434,7 +449,7 @@ async function runBatch(items,kind){
  info(result);renderLive();
  const content=[E("h2","","처리 결과"),E("p","",result)];
  if(failed.length){const list=E("ul","batch-errors");for(const f of failed)list.append(E("li","",displayDrugName(itemOf(f.e.gtin).name)+" · "+(f.e.serial||f.e.id)+" · "+f.message));content.push(list)}
- content.push(btn("확인",()=>{if(detail)renderDetail();else closeModal()},"primary"));showModal("batch-result",content)
+ content.push(btn("확인",()=>{if(detail)renderDetail();else if(kind==="history-detail")renderHistoryDetail(true);else closeModal()},"primary"));showModal("batch-result",content)
 }
 let outApprovalBusy=false, outApprovalError="";
 function clearWarning(id){
@@ -612,7 +627,7 @@ function listenHistory(){
   if(token!==session||generation!==historyGeneration)return;
   if(!s.metadata.fromCache){connected.add("events");historyLoading=false;}else connected.delete("events");
   const changed=historyLoading||!s.docChanges||s.docChanges().length>0;
-  if(changed||!events.length)events=unpack(s);status();if(tab==="live")renderLive();if(tab==="usage"&&usageSource==="shared")scheduleRender();
+  if(changed||!events.length){events=unpack(s);for(const e of events)if(e.undone)locallyUndone.delete(e.id);}status();if(tab==="live")renderLive();if(tab==="usage"&&usageSource==="shared")scheduleRender();
  },e=>{
   if(token!==session||generation!==historyGeneration)return;
   connected.delete("events");historyLoading=false;historyError=e.code||e.message||"조회 오류";status();render();
@@ -623,12 +638,12 @@ async function init(){
  // Subscribe immediately rather than waiting for full catalog reads.
  historyReady=true;listenHistory();
  startStockSync();
- listen(query(collection(db,"ps6Events"),where("outcome","in",["PENDING","PENDING_UNKNOWN"])),"returns",s=>{const before=returns.length;returns=unpack(s).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0));if(!s.metadata.fromCache){if(!before&&returns.length)switchTab("returns");announceReturns()}});
+ listen(query(collection(db,"ps6Events"),where("outcome","in",["PENDING","PENDING_UNKNOWN"])),"returns",s=>{const before=returns.length;returns=unpack(s).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0));if(!s.metadata.fromCache){if(!before&&returns.length&&!modalType)switchTab("returns",false);announceReturns()}});
  listen(query(collection(db,"ps6Events"),where("acknowledged","==",false)),"alerts",s=>{warnings=unpack(s).filter(e=>["SOON","EXPIRED"].includes(e.status)&&!e.undone).sort((a,b)=>(a.updatedAt?.toMillis()||0)-(b.updatedAt?.toMillis()||0))});
  listen(ref("ps6Settings","main"),"settings",s=>{suppliers=s.data()?.suppliers||defaults;warningDays=s.data()?.warningDays??90;$("warningDays").value=warningDays;$("outApprovalDays").value=s.data()?.outApprovalDays??90;renderSuppliers()});
  try{const s=await getDocFromServer(ref("ps6Settings","main"));if(token===session&&!s.exists())await setDoc(ref("ps6Settings","main"),{warningDays:90,outApprovalDays:90,suppliers:defaults})}catch(e){if(token===session)info("설정 연결 실패: "+e.message)}
 }
-$("diag").onclick=async()=>{const t="Pharm Desk V0.6.17\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
+$("diag").onclick=async()=>{const t="Pharm Desk V0.6.18\n연결 "+$("conn").textContent+"\n재고 "+units.length+" / 조회일 "+historyDay+" / 처리내역 "+events.length+" / 반품 대기 "+returns.length+" / 약품 "+catalog.size+"\n재고 동기화 "+$("stockSyncSettings").textContent;try{await navigator.clipboard.writeText(t);info("진단 복사 완료")}catch{prompt("진단 정보",t)}};
 // Firestore SDK remains memory-only; the trusted device holds a separate stock replica.
 // One history sentinel keeps Android Back inside the PWA until the user confirms.
 const guardKey="pharmDeskBackGuard";let exiting=false;
@@ -636,7 +651,7 @@ function armBack(){if(!history.state?.[guardKey])history.pushState({[guardKey]:t
 function backWithinApp(){
  if(modalBusy){info("처리 중 · 완료 후 다시 시도하세요");return}
  if(modalType==="warning"){info("경고 내용을 먼저 확인하세요");return}
- if(["batch-confirm","batch-result"].includes(modalType)&&detailGtin){renderDetail();return}
+ if(["batch-confirm","batch-result"].includes(modalType)){if(detailGtin){renderDetail();return}if(historyDetailKey){renderHistoryDetail(true);return}}
  if(modalType){closeModal();return}
  if(tab!=="live"&&!$("app").hidden){switchTab("live");return}
  showModal("exit",[E("h2","","Pharm Desk 종료"),E("p","","프로그램을 종료하시겠습니까?"),btn("계속 사용",closeModal),btn("종료",confirmExit,"primary")])
@@ -681,9 +696,9 @@ onAuthStateChanged(auth,async u=>{
  $("stockSyncInfo").textContent="재고 확인 중";$("stockSyncSettings").textContent="재고 동기화 확인 중";$("stockResync").disabled=true;
  if(historyUnsub)historyUnsub();historyUnsub=null;
  historyReady=false;historyLoading=true;historyError="";historyDay=dayOf();followToday=true;updateDateControls();
- subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];suppliers=[];announcedReturns.clear();announcedOut.clear();$("outPending").hidden=true;outApprovalError="";window.speechSynthesis?.cancel();
+ subs.forEach(f=>f());subs=[];connected.clear();events=[];units=[];returns=[];warnings=[];suppliers=[];announcedReturns.clear();announcedOut.clear();$("outPending").hidden=true;outApprovalError="";window.speechSynthesis?.cancel();syncSound();
  catalog.clear();missing.clear();lookups.clear();retryAfter.clear();legacy.clear();legacyPromise=null;lookupQueue.length=0;stockById.clear();stockRevision++;stockComputed=null;stockGroupsCache=null;warningSignature=null;returnSignature=null;productRevision++;expiryCache.clear();resetHistoryWindow();resetStockWindow();stockNodes.clear();$("stockRows").replaceChildren();if(renderJob){cancelAnimationFrame(renderJob);renderJob=0}
- warningId="";modalType="";historySelected.clear();detailSelected.clear();detailGtin=null;detailIds=null;updateHistorySelection();$("modal").hidden=true;info("");
+ warningId="";modalType="";locallyUndone.clear();historyDetailKey=null;historyDetailSignature=null;historyDetailSelected.clear();historySelected.clear();detailSelected.clear();detailGtin=null;detailIds=null;updateHistorySelection();$("modal").hidden=true;info("");
  $("authLoading").hidden=true;
  const allowed=!!u&&u.uid===UID;
  $("login").hidden=allowed;$("app").hidden=!allowed;$("logout").hidden=!allowed;$("sound").hidden=!allowed;
@@ -698,6 +713,6 @@ onAuthStateChanged(auth,async u=>{
   return;
  }
  deniedAccount=false;$("loginError").textContent="";$("pw").value="";
- switchTab("live");wake();init();
+ switchTab("live");wake();activateSound();init();
  if(!persistentAuth)info("브라우저 저장 제한으로 재실행 시 로그인해야 합니다.");
 });

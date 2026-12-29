@@ -122,3 +122,21 @@ tr.selected-row td:last-child{border-right:2px solid #3975ba}
 #usageInfo .usage-critical-label{color:#a52131;background:#fbe1e3;border-radius:4px;padding:2px 5px;font-weight:700;white-space:nowrap}
 
 .out-approval-actions{display:flex;gap:12px;margin-top:18px}.out-approval-actions button{flex:1;min-height:50px;font-size:1.2rem}.out-approval-actions button:disabled{opacity:.45;cursor:not-allowed}
+
+/* V0.6.18: compact history, same wide detail modal as inventory. */
+#history tr.history-product-row{cursor:pointer}
+#history tr.history-product-row:hover{filter:brightness(.98)}
+#history td:first-child{width:7%;white-space:nowrap}
+#history td:nth-child(2){width:auto;white-space:normal;overflow-wrap:anywhere}
+#history td:nth-child(3),.history-count-head{width:15%;text-align:right}
+#history td:last-child{width:10%;text-align:right}
+.history-quantity{font-size:1.55rem;font-weight:850;font-variant-numeric:tabular-nums;white-space:nowrap}
+.history-quantity .sub{display:block;font-size:.72rem}
+.history-detail-button{background:#ffffff75;color:inherit;white-space:nowrap}
+.hero .hero-quantity{font-size:clamp(1.8rem,4vw,3rem);white-space:nowrap;font-variant-numeric:tabular-nums;padding-left:.5rem}
+.hero:not(.hero-empty){cursor:pointer}
+.history-detail-table td:nth-last-child(3){color:#2566a0;font-weight:650}
+.history-detail-table .history-cancelled{opacity:.65}
+.history-detail-table .row-actions{white-space:nowrap}
+.history-detail-table th{white-space:nowrap}
+@media(max-width:700px){.hero:not(.hero-empty){grid-template-columns:auto minmax(0,1fr) auto}.history-quantity{font-size:1.35rem}.history-detail-button{min-width:45px}.history-detail-table{min-width:650px}}
