@@ -24,30 +24,29 @@ export function sortHistoryDetail(rows){
 }
 
 
-// Latest continuous scan batch, separate from the day's product totals.
-// A work ID can cover multiple hours; split by product/mode and server-time gap.
-// Ignore unrelated simultaneous activity on other phones.
+// A continuous scan batch uses server processing timestamps. A work ID may
+// span hours, so split by device, work ID, product, outcome and 30-second gap.
 export const RECENT_SCAN_GAP_MS=30_000;
-export function latestHistoryBatch(rows,{productKey=x=>x,gapMs=RECENT_SCAN_GAP_MS}={}){
- const sorted=rows.filter(historyVisible).sort(newestFirst);
- const latest=sorted[0];
- if(!latest)return null;
- const id=historyGroupKey(latest,false,productKey);
- const result={id,latest,outcome:latest.outcome,gtin:latest.gtin,items:[latest],count:Number(historyEligible(latest))};
- if(!completed.has(latest.outcome)||!latest.gtin)return result;
- let prev=latest;
- for(const e of sorted.slice(1)){
-  if(latest.device&&e.device&&e.device!==latest.device)continue;
-  if((e.workId||"")!==(latest.workId||""))break;
-  if(!completed.has(e.outcome)) {
-   // Non-stock audit records do not add units or split an active scan run.
-   continue;
-  }
-  if(historyGroupKey(e,false,productKey)!==id)break;
-  if(!prev.updatedAt?.toMillis||!e.updatedAt?.toMillis||stamp(prev)-stamp(e)>gapMs)break;
-  result.items.push(e);
-  if(historyEligible(e))result.count++;
-  prev=e;
+export function groupRecentHistory(rows,{productKey=x=>x,gapMs=RECENT_SCAN_GAP_MS}={}){
+ const groups=[],previousByDevice=new Map();
+ for(const e of rows.filter(historyVisible).sort(newestFirst)){
+  const key=historyGroupKey(e,false,productKey);
+  const stock=completed.has(e.outcome)&&!!e.gtin;
+  const device=JSON.stringify([e.device||""]);
+  const prev=previousByDevice.get(device);
+  const same=stock&&prev&&prev.key===key&&(e.workId||"")===(prev.event.workId||"")&&
+   !!e.updatedAt?.toMillis&&!!prev.event.updatedAt?.toMillis&&stamp(prev.event)-stamp(e)<=gapMs;
+  const g=same?prev.group:{id:"batch:"+e.id,latest:e,outcome:e.outcome,gtin:e.gtin,items:[],count:0};
+  if(!same)groups.push(g);
+  g.items.push(e);
+  if(historyEligible(e))g.count++;
+  // The oldest event ID remains stable as later scans join the batch.
+  g.id="batch:"+e.id;
+  // Audit records remain separate and neither extend nor split a stock batch.
+  if(stock)previousByDevice.set(device,{key,event:e,group:g});
  }
- return result;
+ return groups;
+}
+export function latestHistoryBatch(rows,options={}){
+ return groupRecentHistory(rows,options)[0]||null;
 }

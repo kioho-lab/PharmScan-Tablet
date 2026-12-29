@@ -8,7 +8,7 @@ import {takeReturnNotice} from "./return-notice.js?v=6.16";
 import {usageProductKey} from "./product-aliases.js?v=6.13";
 import {StockCache,StockSync} from "./stock-sync.js?v=6.11";
 import {outApprovalTransition} from "./out-approval.js?v=6.17";
-import {groupHistory,historyGroupKey,historyEligible,historyVisible as isHistoryVisible,sortHistoryDetail,latestHistoryBatch} from "./history-groups.js?v=6.19";
+import {groupRecentHistory,historyEligible,historyVisible as isHistoryVisible,sortHistoryDetail} from "./history-groups.js?v=6.21";
 const config={apiKey:"AIzaSyCPJyaHdcUpb1HWUIuCyFUPrKjaNT0v3_w",authDomain:"pharmscan-d32d2.firebaseapp.com",projectId:"pharmscan-d32d2",storageBucket:"pharmscan-d32d2.firebasestorage.app",messagingSenderId:"334153431417",appId:"1:334153431417:web:0a5e2ed9fe224aecb8d7a8"};
 const app=initializeApp(config),auth=getAuth(app),db=initializeFirestore(app,{localCache:memoryLocalCache()});
 const UID="f4RBVb03P0QPBaQljb0IobA7idm1",$=id=>document.getElementById(id), E=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!==undefined)e.textContent=s;return e};
@@ -17,7 +17,7 @@ const ref=(c,id)=>doc(db,c,id), info=s=>{$("notice").textContent=s;$("notice").h
 let events=[],units=[],returns=[],warnings=[],catalog=new Map(),legacy=new Map(),shards=new Map(),lookups=new Map(),retryAfter=new Map(),missing=new Set(),suppliers=[],warningDays=90,period=90,filter="all",tab="live",subs=[],connected=new Set(),session=0,modalType="",soundCtx=null,soundOn=false,warningId="",wakeLock=null,modalBusy=false;
 const historySelected=new Set(), detailSelected=new Set(), historyDetailSelected=new Set();
 let historyDetailIds=null;
-let historyDetailKey=null,historyDetailWork=false,historyDetailQuery="",historyDetailDay="",historyDetailSignature=null;
+let historyDetailKey=null,historyDetailQuery="",historyDetailDay="",historyDetailSignature=null;
 const locallyUndone=new Set();
 let detailGtin=null, detailIds=null;
 const PAGE=50;let historyVisible=PAGE,stockVisible=PAGE,historyTotal=0,stockTotal=0;
@@ -27,6 +27,7 @@ const stockById=new Map();
 let stockSync=null,stockSyncState=null;
 const stockCacheName="pharmdesk-stock-v1-"+config.projectId+"-"+UID;
 let dayKey=dayOf(),expiryCache=new Map();
+const historyTimeFmt=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const timeFmt=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"});
 function daysCached(expiry){if(!expiryCache.has(expiry))expiryCache.set(expiry,remaining(expiry));return expiryCache.get(expiry)}
 function syncDay(){const day=dayOf();if(day!==dayKey){dayKey=day;expiryCache.clear();stockComputed=null;stockGroupsCache=null;return true}return false}
@@ -54,7 +55,7 @@ function reconcile(tbody,cache,items,key,signature,make,update){
 function productSignature(gtin){const p=itemOf(gtin);return [p.name,packLabel(p),p.cancelled]}
 function scheduleRender(){if(renderJob)return;const token=session;renderJob=requestAnimationFrame(()=>{renderJob=0;if(token===session)render()})}
 
-let historyKind="all",historyText="",historyGrouped=false;
+let historyKind="all",historyText="";
 const normHistory=v=>String(v??"").toLowerCase().replace(/\s+/g,"");
 function historyMatches(e,q,kind){
  if(kind!=="all"&&e.outcome!==kind&&!(kind==="OUT"&&e.outcome==="BLOCKED")&&!(kind===e.mode&&e.outcome==="UNDO"))return false;
@@ -71,15 +72,13 @@ for(const b of document.querySelectorAll("[data-history-kind]"))b.onclick=()=>{
  for(const x of document.querySelectorAll("[data-history-kind]")){const chosen=x===b;x.classList.toggle("active",chosen);x.setAttribute("aria-pressed",String(chosen))}
  setHistoryFilters()
 };
-$("historyGroup").onclick=()=>{historyGrouped=!historyGrouped;$("historyGroup").setAttribute("aria-pressed",String(historyGrouped));setHistoryFilters()};
-function groupedHistory(rows,work=historyGrouped){return groupHistory(rows,{work,productKey:usageProductKey})}
 function historyRows(){return events.filter(isHistoryVisible).map(e=>locallyUndone.has(e.id)&&!e.undone?{...e,undone:true}:e)}
 function getHistoryDetail(){
  if(historyDetailDay!==historyDay)return [];
- return historyRows().filter(e=>(historyDetailIds?historyDetailIds.has(e.id):historyGroupKey(e,historyDetailWork,usageProductKey)===historyDetailKey)&&historyMatches(e,historyDetailQuery,"all"));
+ return historyRows().filter(e=>historyDetailIds?.has(e.id));
 }
-function openHistoryDetail(group,work=historyGrouped,query=historyText,recent=false){
- if(modalBusy)return;historyDetailIds=recent?new Set(group.items.map(e=>e.id)):null;historyDetailKey=group.id;historyDetailWork=work;historyDetailQuery=query;historyDetailDay=historyDay;historyDetailSelected.clear();historyDetailSignature=null;renderHistoryDetail(true)
+function openHistoryDetail(group,query=historyText){
+ if(modalBusy)return;historyDetailIds=new Set(group.items.map(e=>e.id));historyDetailKey=group.id;historyDetailQuery=query;historyDetailDay=historyDay;historyDetailSelected.clear();historyDetailSignature=null;renderHistoryDetail(true)
 }
 function renderHistoryDetail(force=false){
  if(!historyDetailKey||modalBusy)return;
@@ -98,7 +97,7 @@ function renderHistoryDetail(force=false){
  for(const n of [...(multi?["약품명 / 규격"]:[]),"제조번호","일련번호","사용기한","입고처","처리시간","선택 / 취소"])h.append(E("th","",n));thead.append(h);table.append(thead,body);wrap.append(table);
  for(const e of rows){
   const tr=E("tr",e.undone?"history-cancelled":"");if(multi)td(tr,nameCell(e.gtin));
-  for(const v of [e.lot||"—",e.serial||(e.tracking==="MANUAL"?"수량 관리":"—"),e.expiry||"—",e.supplier||"미확인",asTime(e.updatedAt)])td(tr,v);
+  for(const v of [e.lot||"—",e.serial||(e.tracking==="MANUAL"?"수량 관리":"—"),e.expiry||"—",e.supplier||"미확인",e.updatedAt?.toDate?historyTimeFmt.format(e.updatedAt.toDate()):"—"])td(tr,v);
   const actions=E("div","row-actions");if(historyEligible(e))actions.append(selectionCheck(tr,e.id,historyDetailSelected,update),btn("취소",()=>confirmBatch([e],"history-detail"),"danger-outline"));else actions.append(E("span","sub",e.undone?"취소됨":outcomeLabels[e.outcome]||e.outcome));
   td(tr,actions);body.append(tr);
  }
@@ -280,9 +279,14 @@ $("clearHistorySelection").onclick=()=>{historySelected.clear();renderLive()};
 $("bulkUndo").onclick=()=>{const chosen=events.filter(e=>historySelected.has(e.id)&&historyEligible(e));if(chosen.length)confirmBatch(chosen,"history")};
 function renderLive(){
  if(tab!=="live")return;
- const allRows=historyRows(),latest=latestHistoryBatch(allRows,{productKey:usageProductKey}),hero=$("hero");
+ const allRows=historyRows(),batches=groupRecentHistory(allRows,{productKey:usageProductKey}),latest=batches[0],hero=$("hero");
  if(historyText)for(const e of allRows)lookup(e.gtin);
- const rows=allRows.filter(e=>historyMatches(e,historyText,historyKind)),display=groupedHistory(rows);
+ const rows=allRows.filter(e=>historyMatches(e,historyText,historyKind)),matched=new Set(rows.map(e=>e.id));
+ // Filter only after grouping so a search cannot join distinct scan runs.
+ const display=batches.filter(g=>g.items.some(e=>matched.has(e.id))).map(g=>{
+  const items=g.items.filter(e=>matched.has(e.id));
+  return items.length===g.items.length?g:{...g,items,gtin:items[0].gtin,count:items.filter(historyEligible).length};
+ });
  historyTotal=display.length;const visible=display.slice(0,historyVisible);
  const searching=!!historyText&&allRows.some(e=>{const code=kd(e.gtin);return code&&!catalog.has(code)&&!missing.has(e.gtin)});
  if(latest)lookup(latest.gtin,true);for(const g of visible)for(const gtin of new Set(g.items.map(e=>e.gtin)))lookup(gtin);
@@ -297,7 +301,7 @@ function renderLive(){
   heroSignature=hs;heroNameObserver?.disconnect();heroNameWidth=0;hero.replaceChildren();hero.className="hero "+(latest?rowClass(latest.outcome):"hero-empty");
   if(latest){const p=itemOf(latest.gtin),ident=E("div","hero-ident"),name=E("strong","hero-name",displayDrugName(p.name));name.title=displayDrugName(p.name);ident.append(name,E("div","hero-pack",packLabel(p)));
    const total=E("div","hero-recent-total");total.append(E("span","hero-recent-label","이번 처리"),quantity(latest,"strong","hero-quantity"));
-   hero.append(E("span","hero-kind",label(latest)),ident,total);hero.onclick=()=>openHistoryDetail(latest,false,"",true);
+   hero.append(E("span","hero-kind",label(latest)),ident,total);hero.onclick=()=>openHistoryDetail(latest,"");
    if(historyDay!==dayOf())hero.classList.add("historic");fitHeroName();heroNameObserver?.observe(ident)
   }else{hero.onclick=null;hero.append(historyLoading?"처리내역 조회 중":historyError?"처리내역 조회 실패":historyDay===dayOf()?"스캔 대기 중":"선택한 날짜의 처리내역 없음")}
  }
@@ -310,7 +314,7 @@ function renderLive(){
  },(tr,g)=>{tr.onclick=e=>{if(!e.target.closest("button,input"))openHistoryDetail(g)};tr.querySelector("button").onclick=()=>openHistoryDetail(g)});
  if(!rows.length){const tr=E("tr"),cell=E("td","history-empty",historyLoading?"조회 중…":historyError?"조회 실패 · 새로고침하거나 날짜를 다시 선택하세요.":searching?"약품명 확인 중…":historyText||historyKind!=="all"?"검색 결과 없음":"선택한 날짜에 처리내역이 없습니다.");cell.colSpan=4;tr.append(cell);tbody.append(tr)}
  $("liveInfo").textContent=historyLoading?"조회 중":historyError?"조회 실패":(historyText||historyKind!=="all")?("검색 "+rows.length+" / "+allRows.length+"건"+(searching?" · 확인 중":"")):(historyDay===dayOf()?"오늘 ":"선택일 ")+allRows.length+"건";
- $("historyMoreBar").hidden=display.length<=historyVisible;$("historyShown").textContent=visible.length+" / "+display.length+"개 묶음 표시";
+ $("historyMoreBar").hidden=display.length<=historyVisible;$("historyShown").textContent=visible.length+" / "+display.length+"개 작업 표시";
  if(modalType==="history-detail"&&!modalBusy)renderHistoryDetail();
 }
 function bucket(d,threshold){return d===null?0:d<0?2:d<=threshold?1:0}
